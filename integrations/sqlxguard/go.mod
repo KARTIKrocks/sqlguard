@@ -8,4 +8,4 @@ require (
 	github.com/mattn/go-sqlite3 v1.14.53
 )
 
-require github.com/go-sql-driver/mysql v1.10.2 // indirect
+require github.com/go-sql-driver/mysql v1.11.0 // indirect
