@@ -33,15 +33,13 @@ func (p *FallbackParser) Dialect() Dialect { return p.dialect }
 var (
 	// I?LIKE matches both LIKE and Postgres' case-insensitive ILIKE; the \b
 	// before it keeps the "I" from matching inside words like DISLIKE.
-	fbLeadingWildcardRe = regexp.MustCompile(`(?i)\bI?LIKE\s+['"]\s*%`)
-	// fbWildcardBodyRe captures a quoted pattern that begins with a wildcard, up
-	// to the first quote inside it.
-	fbWildcardBodyRe = regexp.MustCompile(`^['"](\s*%[^'"]*)(['"]?)`)
-	fbWhereRe        = regexp.MustCompile(`(?i)\bWHERE\b`)
-	fbLimitRe        = regexp.MustCompile(`(?i)\bLIMIT\b`)
-	fbOrderByRe      = regexp.MustCompile(`(?i)\bORDER\s+BY\b`)
-	fbFromRe         = regexp.MustCompile(`(?i)\bFROM\b`)
-	fbSelectStarRe   = regexp.MustCompile(`(?i)\bSELECT\s+(?:DISTINCT\s+)?(?:[a-z_][a-z0-9_]*\s*\.\s*)?\*`)
+	// It captures the pattern up to the next quote, and that quote if any.
+	fbLeadingWildcardRe = regexp.MustCompile(`(?i)\bI?LIKE\s+['"](\s*%[^'"]*)(['"]?)`)
+	fbWhereRe           = regexp.MustCompile(`(?i)\bWHERE\b`)
+	fbLimitRe           = regexp.MustCompile(`(?i)\bLIMIT\b`)
+	fbOrderByRe         = regexp.MustCompile(`(?i)\bORDER\s+BY\b`)
+	fbFromRe            = regexp.MustCompile(`(?i)\bFROM\b`)
+	fbSelectStarRe      = regexp.MustCompile(`(?i)\bSELECT\s+(?:DISTINCT\s+)?(?:[a-z_][a-z0-9_]*\s*\.\s*)?\*`)
 	// fbSelectDistinctRe anchors DISTINCT to right after SELECT, so an
 	// aggregate-level DISTINCT (COUNT(DISTINCT x)) does not match.
 	fbSelectDistinctRe = regexp.MustCompile(`(?i)\bSELECT\s+DISTINCT(?:ROW)?\b`)
@@ -209,40 +207,60 @@ func insertColumnsListed(sanitized string) bool {
 
 // leadingWildcard reports whether a LIKE pattern begins with a wildcard, and
 // the length of the longest searchable term (the pattern without its outer '%')
-// among those. A LIKE inside a quoted run is not a predicate, so it is skipped.
-// Comment-free input is expected.
+// among those. A LIKE inside quotes is not a predicate; with the dialect unknown
+// it must be so whether or not a backslash escapes. Input must be comment-free.
 func leadingWildcard(s string, r serverReading) (found bool, termLen int) {
-	if !fbLeadingWildcardRe.MatchString(s) {
+	matches := fbLeadingWildcardRe.FindAllStringSubmatchIndex(s, -1)
+	if len(matches) == 0 {
 		return false, 0
 	}
-	for i := 0; i < len(s); {
-		if s[i] == '$' {
-			if j, _, ok := scanDollarQuoted(s, i); ok {
-				i = j
-				continue
-			}
-		}
-		if !opensQuoted(s, i) {
-			i++
+	quoted := quotedSpans(s, r)
+	other := quoted
+	if r.sqlite {
+		other = quotedSpans(s, serverReading{mysql: true})
+	}
+	for _, m := range matches {
+		if inSpan(quoted, m[0]) && inSpan(other, m[0]) {
 			continue
 		}
-		if followsLike(s[:i]) {
-			if m := fbWildcardBodyRe.FindStringSubmatch(s[i:]); m != nil {
-				found = true
-				if m[2] != "" { // the length of an unterminated pattern is unknown
-					termLen = max(termLen, len(strings.Trim(strings.TrimSpace(m[1]), "%")))
-				}
-			}
+		found = true
+		if m[4] < m[5] { // the length of an unterminated pattern is unknown
+			termLen = max(termLen, len(strings.Trim(strings.TrimSpace(s[m[2]:m[3]]), "%")))
 		}
-		i = skipQuoted(s, i, r)
 	}
 	return found, termLen
 }
 
-// followsLike reports whether prefix ends in LIKE or ILIKE and whitespace.
-func followsLike(prefix string) bool {
-	p := strings.TrimRight(prefix, sqlSpace)
-	return len(p) < len(prefix) && (hasTrailingWord(p, "LIKE") || hasTrailingWord(p, "ILIKE"))
+// quotedSpans returns the quoted runs of s, or none if r leaves one open: r is
+// then not how the server reads s.
+func quotedSpans(s string, r serverReading) []span {
+	var out []span
+	padded := s + " " // only an open run reaches past s
+	for i := 0; i < len(s); {
+		end, ok := i+1, false
+		switch {
+		case s[i] == '$':
+			if j, _, dollar := scanDollarQuoted(padded, i); dollar {
+				end, ok = j, true
+			}
+		case opensQuoted(s, i):
+			end, ok = skipQuoted(padded, i, r), true
+		case s[i] == '[' && r.sqlite: // a SQLite [name]
+			end, ok = r.skipToken(padded, i), true
+		case r.opensLineComment(s, i): // a "#" that r alone reads as one
+			end = r.skipLine(s, i)
+		}
+		if !ok {
+			i = end
+			continue
+		}
+		if end > len(s) {
+			return nil
+		}
+		out = append(out, span{i, end})
+		i = end
+	}
+	return out
 }
 
 // opensQuoted reports whether a quoted run opens at s[i]. A lone backtick does
