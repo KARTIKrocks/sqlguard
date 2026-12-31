@@ -9,15 +9,19 @@ the same version in lockstep.
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-31
+
 ### Added
 
 - **A dialect hint for redaction** (`analyzer.Dialect`). An analyzer can now
   know whether its queries are PostgreSQL or MySQL, which the fixes for
-  [#62], [#64] and [#65] build on. Set it with `middleware.WithDialect`, the
+  [#62] and [#65] build on. Set it with `middleware.WithDialect`, the
   `dialect:` config key or `Analyzer.WithDialect`; otherwise `pgparser`,
   `mysqlparser`, the `pgx`, `lib/pq` and `go-sql-driver/mysql` drivers,
   `pgxguard`, `sqlxguard`, `entguard` and `gormguard` supply it.
   Integrations pass what they know through `middleware.WithDetectedDialect`.
+  A string ending in a backslash can still split a query's fingerprint
+  ([#64]), since a server setting decides how it is read.
 - A weekly `Fuzz` workflow runs `FuzzRedact` and a new `FuzzIsMultiStatement`
   for real ([#83]); under `go test` a fuzz target only replays its seeds. A
   crasher is uploaded as an artifact to commit under
@@ -29,6 +33,8 @@ the same version in lockstep.
   function first**, `NewQueryTracker(fingerprint, threshold, window,
   severity, reportFn)`. Pass the analyzer's `Fingerprint` so N+1 groups by
   its dialect.
+- **`gormguard` keeps each database separate.** One plugin used on two
+  databases shared their N+1 counts and de-duplication; each now has its own.
 - Development tools repinned: `golangci-lint` v2.16.0 (was v2.13.2),
   `goimports` v0.54.0 (was v0.50.0) and `govulncheck` v1.11.0 (was v1.8.0).
   The pins now live in `common.mk`, synced from `KARTIKrocks/go-build-tools`.
@@ -38,7 +44,8 @@ the same version in lockstep.
     PostgreSQL 15 through 19; 14 is no longer supported.
   - `github.com/go-sql-driver/mysql` v1.10.1 → v1.11.0 (CLI). Requires
     MySQL 8.0 or MariaDB 10.11 or later.
-  - `github.com/uptrace/bun` v1.2.18 → v1.3.0 (`bunguard`).
+  - `github.com/uptrace/bun` v1.2.18 → v1.3.0 (`bunguard`). It deprecates
+    `AddQueryHook`, so the docs now use `WithQueryHook`.
   - `xorm.io/xorm` v1.4.1 → v1.7.1 (`xormguard`).
   - `golang.org/x/tools` v0.50.0 → v0.54.0 (CLI).
 - The pgx docs show how to install `pgxguard` with pgx 5.14's `pgx.Connect2`
@@ -64,7 +71,9 @@ the same version in lockstep.
   unterminated `"` is redacted in every dialect. The N+1 grouping key and
   `sqlguard explain`'s fingerprints now use the dialect too, so they match
   `Result.Fingerprint`.
-
+- **`sqlguard explain` accepts a `;` inside a PostgreSQL `$$…$$` string**
+  ([#65]). `SELECT $$a;b$$` was refused as two statements. It still is when
+  other quoting in the query is ambiguous.
 - **A `WHERE` or `LIMIT` inside a subquery counts only where it bounds the
   statement** ([#91]). The default parser counted one anywhere and the
   dialect parsers only at the top level, so the parsers reported findings the
@@ -121,8 +130,8 @@ the same version in lockstep.
   comment spans. When dialects disagree about where a literal ends
   (backslash escapes, `$$`), it counts only if every reading places it in a
   comment, and a `#` (XOR in PostgreSQL) or a MySQL `--` without trailing
-  whitespace cannot reach into a literal. `//` inside SQL text, which was never a SQL comment, is no longer
-  honored.
+  whitespace cannot reach into a literal. `//` inside SQL text, which was
+  never a SQL comment, is no longer honored.
 - **The dialect parsers no longer drop findings on statements they do not
   model** ([#81]). `pgparser` and `mysqlparser` cleared every structural
   field before looking at the AST and refilled them only for
@@ -165,8 +174,8 @@ the same version in lockstep.
   query each way a server of the connected dialect can, including under a
   character set such as GBK or latin1, and refuses it if any reading finds a
   second statement. A few unusual single statements with a `;` near ambiguous
-  quoting are refused as a result. `analyzer.IsMultiStatement` covers every dialect; the new
-  `(*Analyzer).IsMultiStatement` covers the analyzer's own.
+  quoting are refused as a result. `analyzer.IsMultiStatement` covers every
+  dialect; the new `(*Analyzer).IsMultiStatement` covers the analyzer's own.
 - **Values no longer leak past an apostrophe in a comment or a mix of string
   kinds.** Redaction did not know MySQL's `#` comments or PostgreSQL's nested
   comments, so an apostrophe in one opened a false string and the next real
@@ -583,7 +592,8 @@ Initial public release.
   `integrations/sqlxguard`, `integrations/pgxguard` (native pgx / pgxpool),
   `integrations/bunguard`, `integrations/xormguard`, `integrations/entguard`.
 
-[Unreleased]: https://github.com/KARTIKrocks/sqlguard/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/KARTIKrocks/sqlguard/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/KARTIKrocks/sqlguard/compare/v0.5.0...v0.6.0
 [CVE-2026-33186]: https://pkg.go.dev/vuln/GO-2026-4762
 [0.5.0]: https://github.com/KARTIKrocks/sqlguard/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/KARTIKrocks/sqlguard/compare/v0.3.0...v0.4.0
