@@ -41,20 +41,19 @@ func TestValidate(t *testing.T) {
 		{"cte-wrapped update is dml", `WITH c AS (SELECT 1) UPDATE t SET a = 1`, true, "", `WITH c AS (SELECT 1) UPDATE t SET a = 1`, analyzer.StmtUpdate},
 		{"cte-wrapped insert is dml", `WITH c AS (SELECT 1) INSERT INTO t SELECT * FROM c`, true, "", `WITH c AS (SELECT 1) INSERT INTO t SELECT * FROM c`, analyzer.StmtInsert},
 		{"cte-wrapped delete refused by default", `WITH c AS (SELECT 1) DELETE FROM t WHERE id = 1`, false, "data-modifying", "", analyzer.StmtDelete},
-		// Dollar signs must not hide a separator. MySQL reads "$$" as
-		// identifier bytes, so if the separator check applied Postgres'
-		// dollar-quote semantics these would pass — and a DML EXPLAIN runs in
-		// a read-write transaction, where a smuggled DDL statement
-		// implicit-commits past the rollback.
-		{"dollar signs hiding a separator", `UPDATE t AS $$ SET id = 1; DROP TABLE t`, true, "multi-statement", "", analyzer.StmtUnknown},
-		{"tagged dollar signs hiding a separator", `UPDATE t SET a = 1 $x$ ; DROP TABLE t`, true, "multi-statement", "", analyzer.StmtUnknown},
+		{"comment without a space after the separator", `SELECT 1; --done`, false, "", `SELECT 1; --done`, analyzer.StmtSelect},
+		{"backslash quote hiding a separator", `SELECT E'\''; DROP TABLE t`, false, "multi-statement", "", analyzer.StmtUnknown},
 		{"ddl always refused", `DROP TABLE users`, true, "non-SELECT", "", analyzer.StmtOther},
 		{"set always refused", `SET search_path = x`, true, "non-SELECT", "", analyzer.StmtOther},
 		{"truncate refused", `TRUNCATE t`, true, "non-SELECT", "", analyzer.StmtOther},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			p := &PlanAnalyzer{dialect: "postgres", allowDML: c.allowDML}
+			p, err := New(new(sql.DB), "postgres")
+			if err != nil {
+				t.Fatal(err)
+			}
+			p.allowDML = c.allowDML
 			safe, kind, err := p.validate(c.query)
 
 			// Asserted on both paths: a rejected DML statement must still be
@@ -85,6 +84,26 @@ func TestValidate(t *testing.T) {
 	}
 }
 
+// TestValidateReadsTheDialect pins that a separator only MySQL sees is refused
+// there. A DML EXPLAIN runs in a read-write transaction on MySQL, where a
+// smuggled DDL statement implicit-commits past the rollback.
+func TestValidateReadsTheDialect(t *testing.T) {
+	p, err := New(new(sql.DB), "mysql", WithAllowDML())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{
+		`UPDATE t AS $$ SET id = 1; DROP TABLE t`,
+		`UPDATE t SET a = 1 $x$ ; DROP TABLE t`,
+		"SELECT 1 AS `it's`; DROP TABLE t",
+		`SELECT 1; --DROP TABLE t`,
+	} {
+		if _, _, err := p.validate(q); err == nil || !strings.Contains(err.Error(), "multi-statement") {
+			t.Errorf("validate(%q) error = %v, want a multi-statement refusal", q, err)
+		}
+	}
+}
+
 // TestFingerprintFollowsTheDialect pins that a MySQL "..." value never reaches
 // an issue's fingerprint, and a Postgres "..." name is kept.
 func TestFingerprintFollowsTheDialect(t *testing.T) {
@@ -97,7 +116,7 @@ func TestFingerprintFollowsTheDialect(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got := p.fingerprinter.Fingerprint(q); got != want {
+		if got := p.lexer.Fingerprint(q); got != want {
 			t.Errorf("%s: fingerprint = %q, want %q", dialect, got, want)
 		}
 	}

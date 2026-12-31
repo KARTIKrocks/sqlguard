@@ -111,17 +111,27 @@ not rely on parameterization:
 
 1. **Validation.** Empty input is refused. Multi-statement input is refused
    using a comment- and string-literal-aware check
-   (`analyzer.IsMultiStatement`), so a `;` hidden in a `--` comment, a
-   `/* */` block or a string cannot smuggle a second statement. That check
-   takes the _narrowest_ reading of a string literal — the opposite of
-   [`Redact`](redaction#when-the-dialect-is-ambiguous-it-over-redacts), which
-   takes the widest. The two have opposite fail-safe directions: redaction
-   must never leave a literal byte in its output, while this check must never
-   miss a separator, so `'a\'; DROP TABLE t; --'` is refused rather than read
-   as one literal. The statement is then classified with the fallback parser:
-   `SELECT` / `WITH` pass; `INSERT` / `UPDATE` / `DELETE` pass only with
-   `--allow-dml`; DDL, `SET`, transaction control and anything unrecognised
-   are always refused.
+   (`(*Analyzer).IsMultiStatement`), so a `;` hidden in a `--` comment, a
+   `/* */` block or a string cannot smuggle a second statement. Servers
+   disagree about where a string or a comment ends, so the check reads the
+   query once for each way a server of the `--dialect` can, whatever its
+   settings or character set, and refuses it if _any_ reading finds a second
+   statement. `'a\'; DROP TABLE t; --'` is refused although MySQL reads it as
+   one string by default. The statement is then classified with the fallback
+   parser: `SELECT` / `WITH` pass; `INSERT` / `UPDATE` / `DELETE` pass only
+   with `--allow-dml`; DDL, `SET`, transaction control and anything
+   unrecognised are always refused.
+
+   _Changed in 0.6._ Before, the check varied only its reading of `$$`, so a
+   separator after a backslash-escaped quote (`SELECT '\''; …`), a quote in a
+   backtick name or a quote in a `#` comment went unseen. It could run only
+   on a connection that allows several statements: `multiStatements=true` on
+   MySQL, `default_query_exec_mode=simple_protocol` with pgx, or `lib/pq`,
+   which allows them by default. A `;` inside a dollar-quoted body, such as
+   `SELECT $$a ; b$$`, is now accepted with `--dialect postgres`, unless
+   quoting elsewhere in the query is ambiguous: `SELECT '\', $$a ; b$$` is
+   still refused, because `standard_conforming_strings=off` reads it
+   differently.
 
    _Changed in 0.5._ The row-inserting dialect keywords `REPLACE` and
    `UPSERT` now classify as `INSERT` rather than as unrecognised, so
@@ -131,8 +141,8 @@ not rely on parameterization:
    sqlguard's refusal.
 
    _Changed in 0.3._ The separator check previously scanned with a single
-   reading of `$$`, which let some stacked input through. It now counts a `;`
-   as a separator whenever _any_ dialect reading leaves it outside a literal,
+   reading of `$$`, which let some stacked input through. From 0.3 it counted a
+   `;` as a separator whenever _any_ dialect reading left it outside a literal,
    because each reading of `$$` is blind to a different payload. Scanning
    `$tag$…$tag$` as a literal is what hides the `;` in
    `UPDATE t AS $$ SET id = 1; DROP TABLE t` — on MySQL those are identifier
@@ -140,10 +150,9 @@ not rely on parameterization:
    the rest. Leaving `$$` as ordinary bytes is what hides the `;` in
    `SELECT $$'$$; DROP TABLE t` — on PostgreSQL the apostrophe is data inside
    the dollar body, but that reading opens an unterminated ordinary literal
-   which swallows the rest. Each catches what the other misses, so both run.
-   The cost is that a single statement carrying a `;` inside a dollar-quoted
-   body, such as `SELECT $$a ; b$$`, is refused; a one-statement query
-   occasionally rejected is the safe error here.
+   which swallows the rest. Each catches what the other misses, so both ran.
+   Until 0.6 the cost was that every dollar-quoted body containing a `;` was
+   refused, on PostgreSQL too.
 2. **A transaction that is always rolled back.** Every `EXPLAIN` runs
    inside `BeginTx` with a deferred `Rollback`. Nothing commits.
 3. **Never `ANALYZE`.** `EXPLAIN ANALYZE` executes the statement to collect

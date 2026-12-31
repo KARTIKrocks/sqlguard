@@ -142,6 +142,9 @@ func FuzzIsMultiStatement(f *testing.F) {
 	} {
 		f.Add(s)
 	}
+	for _, c := range stackedByReading {
+		f.Add(c.sql)
+	}
 
 	f.Fuzz(func(t *testing.T, sql string) {
 		got := IsMultiStatement(sql)
@@ -149,7 +152,7 @@ func FuzzIsMultiStatement(f *testing.F) {
 			return
 		}
 		_, rest, found := strings.Cut(sql, ";")
-		if want := found && strings.TrimSpace(rest) != ""; got != want {
+		if want := found && strings.Trim(rest, sqlSpace) != ""; got != want {
 			t.Fatalf("IsMultiStatement(%q) = %v, want %v", sql, got, want)
 		}
 	})

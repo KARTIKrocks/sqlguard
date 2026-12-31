@@ -78,25 +78,30 @@ reviews:
         a literal and scans twice over the BACKSLASH question, redacting the
         UNION — picking one reading desynchronises the lexer, which then emits
         the FOLLOWING literal's contents as query structure. IsMultiStatement
-        takes the opposite side on both counts: it never honors backslash
-        escapes and scans twice over the $$ question instead, refusing when ANY
-        reading leaves a ';' outside a literal, because each reading is blind to
-        a payload the other catches. Note IsMultiStatement is explain's
-        stacked-statement guard even though it lives here, and the MySQL
+        has its own scanner (analyzer/multistatement.go) that reads the text once
+        per way a real server can (serverReadings) and refuses when ANY reading
+        finds a ';' with SQL after it, because each reading is blind to a payload
+        another catches. A reading fixes every lexical rule together: backslash
+        escapes, $$, backtick names, # and -- comments, comment nesting. A reading
+        also depends on the connection's character set, on Postgres as well as
+        MySQL, so a query with a ';' and bytes that vary with it
+        (charsetDependent) is refused.
+        Note IsMultiStatement is explain's stacked-statement guard even though it lives here, and the MySQL
         --allow-dml path runs read-write where DDL implicit-commits past the
         rollback — weakening it is a security bypass, not a refactor.
-        stripComments and blankLiterals must agree about dollar quotes; when
-        they disagreed, a quote inside a dollar body swallowed a real separator.
-        Flag any change that drops a reading, makes the two lexers disagree, or
+        stripComments and blankStringLiterals must agree about dollar quotes.
+        Flag any change that drops a reading, makes those two lexers disagree, or
         removes TestRedactNoLeakAcrossDialectAmbiguity /
-        TestIsMultiStatementNeedsBothReadings.
+        TestIsMultiStatementNeedsEveryReading.
         analyzer.Dialect is a hint for that lexer, resolved once at construction,
         never per query. Precedence: middleware.WithDialect, then the
         Analyzer's own (config `dialect:`, then a single-dialect parser, which
         the dialect follows unless set explicitly), then WithDetectedDialect.
         A known dialect may only drop a hedge where it makes the answer
         certain: never leave a literal byte the unknown scan would redact,
-        never miss a ';' it would catch. Under MySQL every "..." is redacted,
+        never miss a ';' a server of that dialect would act on
+        (Analyzer.IsMultiStatement drops only the other dialect's readings).
+        Under MySQL every "..." is redacted,
         under Postgres every one is kept (never a literal there), and with the
         dialect unknown only identifier-shaped ones are kept. The N+1 key must
         be the guard's Analyzer.Fingerprint, not the dialect-blind package

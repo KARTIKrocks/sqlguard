@@ -102,48 +102,6 @@ func foldRedacted(redacted string) string {
 	return strings.TrimRight(r, "; ")
 }
 
-// IsMultiStatement reports whether sql contains more than one SQL statement,
-// i.e. a ";" statement separator followed by further non-whitespace content.
-// Comments and string-literal bodies are removed first (reusing the same
-// comment/literal-aware lexer the parser uses), so a ";" hidden in a -- or
-// /* */ comment, or inside a string literal, cannot defeat it. A single
-// trailing ";" is not multi-statement.
-//
-// Note that this deliberately uses the *narrowest* reading of a literal,
-// which is the opposite of what Redact does. The two have opposite fail-safe
-// directions: Redact must never leave a byte of a literal in its output, so
-// it over-consumes; IsMultiStatement must never miss a statement separator,
-// so it under-consumes. Concretely:
-//
-//   - Backslash escapes are not honored. Treating "\'" as an escape would let
-//     `'a\'; DROP TABLE t; --'` read as one literal and hide the second
-//     statement.
-//   - Both readings of "$$" are run and either one finding a separator is
-//     enough, because each is blind to a payload the other catches. Reading
-//     it as a dollar delimiter hides the ";" in
-//     `UPDATE t AS $$ SET id = 1; DROP TABLE t` behind an unterminated body;
-//     reading it as ordinary bytes hides the ";" in
-//     `SELECT $$'$$; DROP TABLE t` behind an unterminated ordinary literal.
-//     Dropping either one is a bypass, pinned by
-//     TestIsMultiStatementNeedsBothReadings.
-//
-// The cost is that a single statement carrying a ";" inside a dollar-quoted
-// body is refused. Over-rejection is the affordable error here.
-func IsMultiStatement(sql string) bool {
-	s := stripComments(sql)
-	return hasStatementSeparator(blankLiterals(s, true)) ||
-		hasStatementSeparator(blankLiterals(s, false))
-}
-
-// hasStatementSeparator reports whether blanked SQL contains a ";" followed by
-// further non-whitespace content. Input must already have its literals blanked.
-func hasStatementSeparator(blanked string) bool {
-	if _, rest, found := strings.Cut(blanked, ";"); found {
-		return strings.TrimSpace(rest) != ""
-	}
-	return false
-}
-
 // ---- literal spans ----
 
 // span is a half-open byte range [lo, hi).

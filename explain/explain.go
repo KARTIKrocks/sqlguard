@@ -25,8 +25,8 @@ type PlanAnalyzer struct {
 	// `severity` reach them exactly as they reach a statement rule. Nil means
 	// no configuration: every plan rule fires at its built-in severity.
 	rules *analyzer.Analyzer
-	// fingerprinter reads literals in the connected database's dialect.
-	fingerprinter *analyzer.Analyzer
+	// lexer reads queries in the connected database's dialect.
+	lexer *analyzer.Analyzer
 }
 
 // Option configures a PlanAnalyzer.
@@ -64,7 +64,7 @@ func New(db *sql.DB, dialect string, opts ...Option) (*PlanAnalyzer, error) {
 		return nil, fmt.Errorf("explain: unsupported dialect %q (use 'postgres' or 'mysql')", dialect)
 	}
 	d, _ := analyzer.ParseDialect(dialect)
-	p := &PlanAnalyzer{db: db, dialect: dialect, fingerprinter: analyzer.New().WithDialect(d)}
+	p := &PlanAnalyzer{db: db, dialect: dialect, lexer: analyzer.New().WithDialect(d)}
 	for _, o := range opts {
 		o(p)
 	}
@@ -99,7 +99,7 @@ func (p *PlanAnalyzer) Analyze(ctx context.Context, query string) (*Result, erro
 	}
 	if res != nil {
 		res.Issues = p.applyProfile(res.Issues)
-		fp := p.fingerprinter.Fingerprint(query)
+		fp := p.lexer.Fingerprint(query)
 		for i := range res.Issues {
 			res.Issues[i].Fingerprint = fp
 		}
@@ -149,7 +149,7 @@ func (p *PlanAnalyzer) applyProfile(issues []analyzer.Result) []analyzer.Result 
 //
 //   - Reject empty input.
 //   - Reject multi-statement input using a comment- and string-literal-aware
-//     check (analyzer.IsMultiStatement). The previous
+//     check (Analyzer.IsMultiStatement). The previous
 //     strings.Contains(query, ";") check was defeated by a ";" inside a
 //     -- / /* */ comment or a string literal, and over-rejected a harmless
 //     trailing ";".
@@ -161,7 +161,9 @@ func (p *PlanAnalyzer) validate(query string) (string, analyzer.StmtKind, error)
 	if q == "" {
 		return "", analyzer.StmtUnknown, errors.New("explain: refusing to explain an empty query")
 	}
-	if analyzer.IsMultiStatement(q) {
+	// Only p.dialect's readings are needed: against a server of the other
+	// dialect the EXPLAIN prefix is a syntax error, and nothing runs.
+	if p.lexer.IsMultiStatement(q) {
 		return "", analyzer.StmtUnknown, errors.New("explain: refusing to explain multi-statement input")
 	}
 	q = strings.TrimRight(q, "; \t\r\n")
