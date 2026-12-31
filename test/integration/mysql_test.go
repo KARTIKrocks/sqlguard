@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/KARTIKrocks/sqlguard/analyzer"
 	"github.com/KARTIKrocks/sqlguard/explain"
 )
 
@@ -85,6 +86,35 @@ func TestMySQL_IndexedLookupIsClean(t *testing.T) {
 		}
 		if hasRule(res.Issues, "full-table-scan") || hasRule(res.Issues, "no-index-used") {
 			t.Errorf("primary-key lookup should be clean, got %v", ruleNames(res.Issues))
+		}
+	})
+}
+
+// The fallback parser must see a WHERE exactly where the server does, past
+// MySQL's own comments and escapes; explain must accept them too.
+func TestMySQL_CommentsAndEscapesReadLikeTheServer(t *testing.T) {
+	eachServer(t, func(t *testing.T, db *sql.DB) {
+		p := analyzerFor(t, db, "mysql")
+		parser := analyzer.NewFallbackParser().WithDialect(analyzer.DialectMySQL)
+		for _, q := range []string{
+			"SELECT count(*) FROM users # WHERE id = 1",
+			"# WHERE id = 1\nSELECT count(*) FROM users",
+			"SELECT count(*) FROM users # it's\nWHERE id = 1",
+			`SELECT count(*) + (0 * length('O\'Brien')) FROM users WHERE id = 1`,
+			`SELECT count(*) + (0 * length('it\'s # WHERE')) FROM users`,
+			`SELECT count(*) + (0 * length("a\"b #")) FROM users WHERE id = 1`,
+			"SELECT count(*) + 1--1 - 2 FROM users WHERE id = 1",
+		} {
+			var n int
+			if err := db.QueryRow(q).Scan(&n); err != nil {
+				t.Fatalf("%q: %v", q, err)
+			}
+			if st, _ := parser.Parse(q); st.HasWhere != (n == 1) {
+				t.Errorf("%q: HasWhere = %v, but the server counted %d rows", q, st.HasWhere, n)
+			}
+			if _, err := p.Analyze(testCtx(t), q); err != nil {
+				t.Errorf("Analyze(%q): %v", q, err)
+			}
 		}
 	})
 }

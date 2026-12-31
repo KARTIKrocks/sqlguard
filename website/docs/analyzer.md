@@ -178,6 +178,7 @@ configurable subset.
 | `analyzer.ParseIgnoreComment(text string) (all bool, rules map[string]bool, found bool)` | Parse a Go comment for a suppression directive.                          |
 | `analyzer.RuleNames() []string`                                                          | Every registered rule name, sorted.                                      |
 | `analyzer.NewFallbackParser() *FallbackParser`                                           | The zero-dependency parser, for delegation.                              |
+| `(*FallbackParser).WithDialect(d Dialect) *FallbackParser`                               | The same parser for one dialect; an `Analyzer` sets its own. _0.6+_      |
 | `(*Analyzer).PrepareQuery(raw string) (display, fingerprint string)`                     | Apply this analyzer's redaction policy to a query outside the rule path. |
 
 ## Reporters

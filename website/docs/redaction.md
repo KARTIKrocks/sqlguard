@@ -122,6 +122,9 @@ dialect unless told. An analyzer carries one (`analyzer.Dialect`: unknown,
 `postgres` or `mysql`), resolved once when it is built. It decides the double
 quotes above, and which comments and strings the query is read with. The
 backslash example above stays ambiguous, because a server setting decides it.
+The rules use the dialect too, but settle on
+[one reading](parsers#the-default-fallbackparser) where redaction covers them
+all.
 
 You rarely set it yourself. In order, the first of these that names a
 dialect wins:

@@ -104,6 +104,48 @@ func TestValidateReadsTheDialect(t *testing.T) {
 	}
 }
 
+// Neither a comment nor a backslash may hide DML, or make a SELECT look like it.
+func TestValidateReadsCommentsAndEscapes(t *testing.T) {
+	tests := []struct {
+		dialect, sql string
+		want         analyzer.StmtKind
+	}{
+		{"mysql", "# note\nSELECT 1", analyzer.StmtSelect},
+		{"mysql", "WITH c AS (SELECT 1) # delete later\nSELECT * FROM c", analyzer.StmtSelect},
+		{"mysql", "# SELECT\nDELETE FROM t", analyzer.StmtDelete},
+		// DML under NO_BACKSLASH_ESCAPES.
+		{"mysql", `WITH c AS (SELECT '\' AS a) DELETE FROM t WHERE b = 'x'`, analyzer.StmtDelete},
+		{"mysql", "# note\nWITH c AS (SELECT '\\' AS a) DELETE FROM t WHERE b = 'x'", analyzer.StmtDelete},
+		// DML on the versions that run the comment, whatever the escapes.
+		{"mysql", "WITH c AS (SELECT 1) /*!50000 DELETE FROM t */", analyzer.StmtDelete},
+		{"mysql", `WITH c AS (SELECT 'it\'s' AS a) /*!50000 DELETE FROM t */`, analyzer.StmtDelete},
+		{"mysql", `WITH c AS (SELECT 'x\' AS a) /*!50000 DELETE FROM t */`, analyzer.StmtDelete},
+		// Postgres never runs a comment.
+		{"postgres", "WITH c AS (SELECT 1) /*! delete later */ SELECT * FROM c", analyzer.StmtSelect},
+	}
+	for _, tt := range tests {
+		t.Run(tt.dialect+"/"+tt.sql, func(t *testing.T) {
+			p, err := New(new(sql.DB), tt.dialect)
+			if err != nil {
+				t.Fatal(err)
+			}
+			safe, kind, err := p.validate(tt.sql)
+			if kind != tt.want {
+				t.Errorf("kind = %v, want %v", kind, tt.want)
+			}
+			if tt.want == analyzer.StmtSelect {
+				if err != nil || safe != tt.sql {
+					t.Errorf("got (%q, %v), want the query unchanged", safe, err)
+				}
+				return
+			}
+			if safe != "" || err == nil || !strings.Contains(err.Error(), "data-modifying") {
+				t.Errorf("got (%q, %v), want a data-modifying refusal", safe, err)
+			}
+		})
+	}
+}
+
 // TestFingerprintFollowsTheDialect pins that a MySQL "..." value never reaches
 // an issue's fingerprint, and a Postgres "..." name is kept.
 func TestFingerprintFollowsTheDialect(t *testing.T) {
