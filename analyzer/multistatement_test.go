@@ -20,13 +20,13 @@ var stackedByReading = []struct {
 	{"ANSI_QUOTES name ending in a backslash", `SELECT 1 AS "a\", '\''; DROP TABLE t`,
 		[]string{"postgres-nonstandard", "mysql-ansi", "mysql-ansi-dollar"}},
 	{"backslash closing a standard string", `SELECT 'a\'; DROP TABLE t; --'`,
-		[]string{"postgres", "mysql-nobackslash", "mysql-nobackslash-dollar"}},
+		[]string{"postgres", "mysql-nobackslash", "mysql-nobackslash-dollar", "sqlite"}},
 	{"Postgres E string beside a standard one", `SELECT 'a\', E'\'', 'b\'; DROP TABLE t`,
 		[]string{"postgres"}},
 	{"continued E string", "SELECT E'a' -- c\n 'b\\'', 'c\\'; DROP TABLE t",
 		[]string{"postgres"}},
 	{"quote in a backtick name", "SELECT 1 AS `it's`; DROP TABLE t",
-		[]string{"mysql", "mysql-dollar", "mysql-ansi", "mysql-ansi-dollar", "mysql-nobackslash", "mysql-nobackslash-dollar"}},
+		[]string{"mysql", "mysql-dollar", "mysql-ansi", "mysql-ansi-dollar", "mysql-nobackslash", "mysql-nobackslash-dollar", "sqlite"}},
 	{"double dash without a space", `SELECT 1--1; DROP TABLE t`,
 		[]string{"mysql", "mysql-dollar", "mysql-ansi", "mysql-ansi-dollar", "mysql-nobackslash", "mysql-nobackslash-dollar"}},
 	{"quote in a hash comment", "SELECT 1 # it's\n; DROP TABLE t",
@@ -36,31 +36,35 @@ var stackedByReading = []struct {
 	{"MariaDB executable comment", `SELECT 1 /*M!; DROP TABLE t */`,
 		[]string{"mysql", "mysql-dollar", "mysql-ansi", "mysql-ansi-dollar", "mysql-nobackslash", "mysql-nobackslash-dollar"}},
 	{"quote in a skipped executable comment", `SELECT 1 /*!99999 ' */; DROP TABLE t`,
-		[]string{"postgres", "postgres-nonstandard", "mysql", "mysql-dollar", "mysql-ansi", "mysql-ansi-dollar", "mysql-nobackslash", "mysql-nobackslash-dollar"}},
+		[]string{"postgres", "postgres-nonstandard", "mysql", "mysql-dollar", "mysql-ansi", "mysql-ansi-dollar", "mysql-nobackslash", "mysql-nobackslash-dollar", "sqlite"}},
 	{"nested block comment", `SELECT 1 /* /* */ ' */; DROP TABLE t`,
 		[]string{"postgres", "postgres-nonstandard"}},
 	{"block comment that does not nest", `SELECT 1 /* /* */; DROP TABLE t`,
-		[]string{"mysql", "mysql-dollar", "mysql-ansi", "mysql-ansi-dollar", "mysql-nobackslash", "mysql-nobackslash-dollar"}},
+		[]string{"mysql", "mysql-dollar", "mysql-ansi", "mysql-ansi-dollar", "mysql-nobackslash", "mysql-nobackslash-dollar", "sqlite"}},
+	{"SQLite comment ending at a tight double dash", "SELECT /* /* */ a, --isn't\n'x'; DROP TABLE t",
+		[]string{"sqlite"}},
+	{"quote in a SQLite bracketed name", "SELECT 1 AS [it's]; DROP TABLE t",
+		[]string{"sqlite"}},
 	{"line comment ended by a carriage return", "SELECT 1 -- c\r; DROP TABLE t",
 		[]string{"postgres", "postgres-nonstandard"}},
 	{"quote in a dollar body", `SELECT $$'$$; DROP TABLE t`,
 		[]string{"postgres", "postgres-nonstandard", "mysql-dollar", "mysql-ansi-dollar", "mysql-nobackslash-dollar"}},
 	{"dollar signs as a name", `UPDATE t AS $$ SET id = 1; DROP TABLE t`,
-		[]string{"mysql", "mysql-ansi", "mysql-nobackslash"}},
+		[]string{"mysql", "mysql-ansi", "mysql-nobackslash", "sqlite"}},
 	{"backslash inside a GBK character", "SELECT '\\'', '\xbf\\'; DROP TABLE t",
-		[]string{"postgres", "postgres-nonstandard", "mysql", "mysql-dollar", "mysql-ansi", "mysql-ansi-dollar", "mysql-nobackslash", "mysql-nobackslash-dollar"}},
+		[]string{"postgres", "postgres-nonstandard", "mysql", "mysql-dollar", "mysql-ansi", "mysql-ansi-dollar", "mysql-nobackslash", "mysql-nobackslash-dollar", "sqlite"}},
 	{"backslash inside a GBK character in an E string", "SELECT E'\xbf\\'; DROP TABLE t",
-		[]string{"postgres", "postgres-nonstandard", "mysql", "mysql-dollar", "mysql-ansi", "mysql-ansi-dollar", "mysql-nobackslash", "mysql-nobackslash-dollar"}},
+		[]string{"postgres", "postgres-nonstandard", "mysql", "mysql-dollar", "mysql-ansi", "mysql-ansi-dollar", "mysql-nobackslash", "mysql-nobackslash-dollar", "sqlite"}},
 	{"dollar tag holding a GBK character", "SELECT $\x83@$'$\x83@$; DROP TABLE t",
-		[]string{"postgres", "postgres-nonstandard", "mysql", "mysql-dollar", "mysql-ansi", "mysql-ansi-dollar", "mysql-nobackslash", "mysql-nobackslash-dollar"}},
+		[]string{"postgres", "postgres-nonstandard", "mysql", "mysql-dollar", "mysql-ansi", "mysql-ansi-dollar", "mysql-nobackslash", "mysql-nobackslash-dollar", "sqlite"}},
 	{"backtick inside a GBK character", "SELECT 1 AS `\xbf``; DROP TABLE t",
-		[]string{"postgres", "postgres-nonstandard", "mysql", "mysql-dollar", "mysql-ansi", "mysql-ansi-dollar", "mysql-nobackslash", "mysql-nobackslash-dollar"}},
+		[]string{"postgres", "postgres-nonstandard", "mysql", "mysql-dollar", "mysql-ansi", "mysql-ansi-dollar", "mysql-nobackslash", "mysql-nobackslash-dollar", "sqlite"}},
 	{"GBK character ending a name before dollar signs", "SELECT 1 AS \x83@$$; DROP TABLE t",
-		[]string{"postgres", "postgres-nonstandard", "mysql", "mysql-dollar", "mysql-ansi", "mysql-ansi-dollar", "mysql-nobackslash", "mysql-nobackslash-dollar"}},
+		[]string{"postgres", "postgres-nonstandard", "mysql", "mysql-dollar", "mysql-ansi", "mysql-ansi-dollar", "mysql-nobackslash", "mysql-nobackslash-dollar", "sqlite"}},
 	{"two Shift JIS codes for one character in a dollar tag", "SELECT $\x87\x90$'$\x81\xe0$; DROP TABLE t",
-		[]string{"postgres", "postgres-nonstandard", "mysql", "mysql-dollar", "mysql-ansi", "mysql-ansi-dollar", "mysql-nobackslash", "mysql-nobackslash-dollar"}},
+		[]string{"postgres", "postgres-nonstandard", "mysql", "mysql-dollar", "mysql-ansi", "mysql-ansi-dollar", "mysql-nobackslash", "mysql-nobackslash-dollar", "sqlite"}},
 	{"latin1 space opening a comment", "SELECT 1 --\xa0'\n; DROP TABLE t",
-		[]string{"postgres", "postgres-nonstandard", "mysql", "mysql-dollar", "mysql-ansi", "mysql-ansi-dollar", "mysql-nobackslash", "mysql-nobackslash-dollar"}},
+		[]string{"postgres", "postgres-nonstandard", "mysql", "mysql-dollar", "mysql-ansi", "mysql-ansi-dollar", "mysql-nobackslash", "mysql-nobackslash-dollar", "sqlite"}},
 	{"dollar signs ending a name", `SELECT $$'$$ AS a$$b$; DROP TABLE t`,
 		[]string{"postgres", "postgres-nonstandard", "mysql-dollar", "mysql-ansi-dollar", "mysql-nobackslash-dollar"}},
 }
@@ -83,12 +87,10 @@ func TestIsMultiStatementNeedsEveryReading(t *testing.T) {
 			}
 			// A known dialect drops the other dialect's readings, none of its own.
 			for _, r := range serverReadings {
-				d := DialectPostgres
-				if r.mysql {
-					d = DialectMySQL
-				}
-				if slices.Contains(c.sees, r.name) && !New().WithDialect(d).IsMultiStatement(c.sql) {
-					t.Errorf("%s must refuse this input: the %s reading sees a separator", d, r.name)
+				for _, d := range []Dialect{DialectPostgres, DialectMySQL} {
+					if r.serves(d) && slices.Contains(c.sees, r.name) && !New().WithDialect(d).IsMultiStatement(c.sql) {
+						t.Errorf("%s must refuse this input: the %s reading sees a separator", d, r.name)
+					}
 				}
 			}
 		})
@@ -124,6 +126,17 @@ func TestIsMultiStatementAcceptsOneStatement(t *testing.T) {
 		if IsMultiStatement(sql) {
 			t.Errorf("IsMultiStatement(%q) = true, want false", sql)
 		}
+	}
+}
+
+// A Dialect that is none of the constants must hedge like DialectUnknown.
+func TestInvalidDialectHedges(t *testing.T) {
+	a := New().WithDialect(DialectMySQL + 1)
+	if !a.IsMultiStatement(`SELECT '\''; DROP TABLE t`) {
+		t.Error("IsMultiStatement missed a separator only MySQL sees")
+	}
+	if got := a.Fingerprint("SELECT 1 AS `it's`, 'topsecret'"); contains(got, "topsecret") {
+		t.Errorf("Fingerprint leaks a value only MySQL sees: %q", got)
 	}
 }
 

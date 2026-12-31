@@ -636,6 +636,9 @@ func hasTrailingWord(p, w string) bool {
 	return len(p) == len(w) || !isIdentByte(p[len(p)-len(w)-1])
 }
 
+// span is a half-open byte range [lo, hi).
+type span struct{ lo, hi int }
+
 func inSpan(spans []span, pos int) bool {
 	for _, sp := range spans {
 		if pos >= sp.lo && pos < sp.hi {

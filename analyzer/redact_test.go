@@ -1,6 +1,10 @@
 package analyzer
 
-import "testing"
+import (
+	"strings"
+	"testing"
+	"time"
+)
 
 func TestRedact(t *testing.T) {
 	cases := []struct {
@@ -109,10 +113,8 @@ func TestRedactNoLeakAcrossDialectAmbiguity(t *testing.T) {
 		{"quote inside dollar-quoted body",
 			`SELECT $$it's 'nested'$$, email FROM u WHERE e = 'a@b.c'`,
 			[]string{"nested", "a@b.c"}},
-		// A comment marker inside a dollar-quoted body is data. If
-		// stripComments treated it as a comment it would eat the closing
-		// $tag$ with it, stranding the body outside any literal span and
-		// copying it straight out — see stripComments in fallback.go.
+		// A comment marker inside a dollar-quoted body is data. Read as a
+		// comment it would eat the closing $tag$ and strand the body.
 		{"line-comment marker inside dollar-quoted body",
 			`SELECT * FROM t WHERE a = $$call 555-1234 -- ok$$ AND b = 1`,
 			[]string{"call", "555-1234"}},
@@ -140,6 +142,60 @@ func TestRedactNoLeakAcrossDialectAmbiguity(t *testing.T) {
 		{"unterminated tagged dollar-quoted body",
 			`SELECT * FROM u WHERE bio = $tag$dangling secret`,
 			[]string{"dangling secret"}},
+		// One query can mix strings that honor a backslash and ones that do not.
+		{"E string beside a trailing backslash",
+			`SELECT a FROM t WHERE a = E'\'' AND b = 'x\' AND c = 'topsecret'`,
+			[]string{"topsecret"}},
+		{"continued E string",
+			"SELECT E'a'\n'b\\'', 'x\\', 'topsecret'",
+			[]string{"topsecret"}},
+		// A quote in a comment opens nothing, wherever the comment ends.
+		{"apostrophe in a hash comment",
+			"SELECT a # it's a note\nFROM t WHERE c = 'topsecret'",
+			[]string{"topsecret"}},
+		{"apostrophe in a nested comment",
+			`SELECT a /* /* */ it's */ FROM t WHERE c = 'topsecret'`,
+			[]string{"topsecret"}},
+		{"apostrophe in a comment ended by a carriage return",
+			"SELECT a -- it's\r, 'topsecret'",
+			[]string{"topsecret"}},
+		{"comment end inside an executable comment's string",
+			`SELECT /*!50000 'a */ b', */ 'topsecret'`,
+			[]string{"topsecret"}},
+		{"quote after a MySQL double minus",
+			"SELECT 5--'1\ntopsecret'",
+			[]string{"topsecret"}},
+		{"dollar signs as a MySQL name",
+			`SELECT a AS $$, 'x$$', 'topsecret'`,
+			[]string{"topsecret"}},
+		// Only one of these comments runs, depending on the server's version.
+		{"two executable comments",
+			`SELECT /*!99999 " */ /*!50000 "'"' */ ', 'topsecret' */`,
+			[]string{"topsecret"}},
+		// SQLite: "--" needs no space, and comments do not nest.
+		{"sqlite comments",
+			"SELECT /* /api/* */ a, --isn't\n'topsecret'",
+			[]string{"topsecret"}},
+		{"sqlite bracketed name",
+			"SELECT 1 AS [it's], 'topsecret'", []string{"topsecret"}},
+		{"sqlite bracketed name never closed",
+			"SELECT [it's, 'topsecret'", []string{"topsecret"}},
+		// A server that rejects the query still leaves it to be reported.
+		{"dollar body no server closes",
+			`SELECT $$it's topsecret`,
+			[]string{"topsecret"}},
+		// Bytes that lex differently in latin1, GBK and Shift JIS.
+		{"latin1 space after a double dash",
+			"SELECT 1 --\xa0it's\n, 'topsecret'", []string{"topsecret"}},
+		{"backslash inside a GBK character",
+			"SELECT '\\'', '\xbf\\', 'topsecret'", []string{"topsecret"}},
+		{"backslash inside a Shift JIS character",
+			"SELECT '\\'', '\xb1\x83\\', 'topsecret'", []string{"topsecret"}},
+		{"backslash inside a Big5 character",
+			"SELECT '\\'', '\x83\xbf\\', 'topsecret'", []string{"topsecret"}},
+		{"backslash splitting a GBK character",
+			"SELECT 'a\\', '\\\xc3\xa9\\', 'topsecret'", []string{"topsecret"}},
+		{"unterminated backtick", "SELECT `a, 'topsecret'", []string{"topsecret"}},
 		{"hex payload",
 			`SELECT * FROM u WHERE x = 0x4142414241424142`,
 			[]string{"4142414241424142"}},
@@ -159,6 +215,62 @@ func TestRedactNoLeakAcrossDialectAmbiguity(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A known dialect reads its own comments and strings exactly, so the rest of
+// the query stays readable.
+func TestRedactFollowsTheDialect(t *testing.T) {
+	for _, c := range []struct {
+		dialect  Dialect
+		in, want string
+	}{
+		{DialectMySQL, "SELECT a # it's a note\nFROM t WHERE c = 'x'", "SELECT a FROM t WHERE c = ?"},
+		{DialectMySQL, "SELECT 1 --\xa0it's\n, 'topsecret'", "SELECT ? ?"},
+		{DialectMySQL, "SELECT 5--1, 'x' FROM t", "SELECT ?--?, ? FROM t"},
+		{DialectPostgres, "SELECT a --it's a note\nFROM t WHERE c = 'x'", "SELECT a FROM t WHERE c = ?"},
+		{DialectPostgres, "SELECT a /* /* */ it's */ FROM t WHERE c = 'x'", "SELECT a FROM t WHERE c = ?"},
+		{DialectPostgres, "SELECT a #>> '{b,c}' FROM t WHERE d = 'x'", "SELECT a #>> ? FROM t WHERE d = ?"},
+		{DialectMySQL, "SELECT a FROM t WHERE b LIKE '%café\\_%' AND c = '[标签]'", "SELECT a FROM t WHERE b LIKE ? AND c = ?"},
+		{DialectUnknown, "SELECT a #>> '{b,c}' FROM t WHERE d = 'x'", "SELECT a #>> ? FROM t WHERE d = ?"},
+	} {
+		if got := New().WithDialect(c.dialect).Fingerprint(c.in); got != c.want {
+			t.Errorf("%s: Fingerprint(%q)\n got: %q\nwant: %q", c.dialect, c.in, got, c.want)
+		}
+	}
+}
+
+// A number is redacted unless every reading puts it inside a quoted name.
+func TestRedactNumberInAName(t *testing.T) {
+	for _, c := range []struct {
+		dialect Dialect
+		in      string
+	}{
+		{DialectPostgres, `SELECT 1 FROM t WHERE p = 'x\' AND q = 'y" ' AND n = 4111 AND "b" = 1`},
+		{DialectUnknown, "SELECT $$`$$, 4111, '`'"},
+	} {
+		if got := New().WithDialect(c.dialect).Fingerprint(c.in); contains(got, "4111") {
+			t.Errorf("%s: Fingerprint(%q) leaks the number: %q", c.dialect, c.in, got)
+		}
+	}
+	const q = "SELECT `2024_events` FROM t"
+	if got := New().WithDialect(DialectMySQL).Fingerprint(q); got != q {
+		t.Errorf("mysql: Fingerprint(%q) = %q, want it unchanged", q, got)
+	}
+}
+
+// A comment only some servers leave open must not swallow the statement.
+func TestRedactKeepsStatementAfterComment(t *testing.T) {
+	const q = "/* route=/api/* */ SELECT * FROM users WHERE id = 1"
+	const want = "SELECT * FROM users WHERE id = ?"
+	for _, d := range []Dialect{DialectUnknown, DialectMySQL} {
+		if got := New().WithDialect(d).Fingerprint(q); got != want {
+			t.Errorf("%s: Fingerprint(%q) = %q, want %q", d, q, got, want)
+		}
+	}
+	// Open on every server: all of it is comment.
+	if got := Fingerprint("SELECT a /* topsecret"); got != "SELECT a" {
+		t.Errorf("Fingerprint of an unclosed comment = %q", got)
 	}
 }
 
@@ -260,4 +372,24 @@ func contains(s, sub string) bool {
 		}
 	}
 	return false
+}
+
+// Only a comment some server can run is uncertain, not its marker in a value.
+func TestRedactExecutableMarkerInAValue(t *testing.T) {
+	q := "SELECT * FROM orders WHERE a = '/*! x' AND b = '/*! it''s' LIMIT 1"
+	for _, d := range []Dialect{DialectUnknown, DialectPostgres, DialectMySQL} {
+		if got, want := redact(q, d), "SELECT * FROM orders WHERE a = ? AND b = ? LIMIT ?"; got != want {
+			t.Errorf("%s: redact(%q) = %q, want %q", d, q, got, want)
+		}
+	}
+}
+
+// A quadratic scan takes over ten seconds here, a linear one milliseconds.
+func TestRedactManyExecutableCommentsIsLinear(t *testing.T) {
+	q := strings.Repeat("/*!", 300_000)
+	start := time.Now()
+	redact(q, DialectMySQL)
+	if took := time.Since(start); took > 3*time.Second {
+		t.Errorf("redact took %v on %d bytes", took, len(q))
+	}
 }

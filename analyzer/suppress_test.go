@@ -26,6 +26,7 @@ func TestParseIgnoreDirective(t *testing.T) {
 		{"unterminated block comment", "SELECT * FROM t /* sqlguard:ignore", true, nil},
 		{"backslash in an unambiguous literal", `SELECT * FROM t WHERE p = 'C:\dir' -- sqlguard:ignore`, true, nil},
 		{"dollar in a literal", "SELECT * FROM t WHERE a = '$$' -- sqlguard:ignore", true, nil},
+		{"between the parts of an E string", "SELECT * FROM t WHERE a = E'x' -- sqlguard:ignore\n'y'", true, nil},
 		{"bind placeholder", "SELECT * FROM t WHERE a = $1 -- sqlguard:ignore", true, nil},
 
 		// Inside a literal: nothing is suppressed.
@@ -43,6 +44,14 @@ func TestParseIgnoreDirective(t *testing.T) {
 		// Dialect-ambiguous: only one reading puts the marker in a comment.
 		{"backslash-escaped quote", `SELECT * FROM t WHERE note = 'x\' -- sqlguard:ignore'`, false, nil},
 		{"dollar reading", "SELECT * FROM t WHERE a = $$'$$ -- sqlguard:ignore'", false, nil},
+
+		{"E string beside a trailing backslash", `SELECT * FROM t WHERE a = E'\'' AND b = 'x\' AND c = '-- sqlguard:ignore'`, false, nil},
+		{"nested comment holding a quote", `SELECT * FROM t /* /* */ ' */ WHERE c = '-- sqlguard:ignore'`, false, nil},
+		{"comment ended by a carriage return", "SELECT * FROM t -- it's\r WHERE c = '-- sqlguard:ignore'", false, nil},
+
+		{"continued E string", "SELECT * FROM t WHERE a = E'x' -- c\n'\\' -- sqlguard:ignore'", false, nil},
+		{"sqlite bracketed name", "SELECT 1 AS [it's -- sqlguard:ignore], '' FROM t", false, nil},
+		{"sqlite comments", "SELECT /* /api/* */ a, --isn't\n'topsecret -- sqlguard:ignore'", false, nil},
 
 		// Markers only some dialects accept: a genuine comment still counts,
 		// but a marker that is an operator elsewhere cannot reach into a literal.

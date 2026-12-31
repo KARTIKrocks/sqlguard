@@ -137,6 +137,12 @@ func testCtx(t *testing.T) context.Context {
 	return ctx
 }
 
+// always is a rule that fires on every statement, so no result means the query
+// was suppressed.
+func always(*analyzer.Statement) (analyzer.Result, bool) {
+	return analyzer.Result{RuleName: "always"}, true
+}
+
 // ruleNames returns the RuleName of every issue, in order.
 func ruleNames(issues []analyzer.Result) []string {
 	names := make([]string, len(issues))
