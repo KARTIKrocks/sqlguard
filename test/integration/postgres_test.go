@@ -188,3 +188,33 @@ func TestPostgres_ExplainDMLDoesNotMutate(t *testing.T) {
 		t.Errorf("row count changed from %d to %d; EXPLAIN must never mutate", before, after)
 	}
 }
+
+// The fallback parser must see a WHERE exactly where the server does, past
+// Postgres' own strings and comments.
+func TestPostgres_StringsAndCommentsReadLikeTheServer(t *testing.T) {
+	db := setupPostgres(t)
+	p := analyzerFor(t, db, "postgres")
+	parser := analyzer.NewFallbackParser().WithDialect(analyzer.DialectPostgres)
+	for _, q := range []string{
+		`SELECT count(*) + 0 * length(E'O\'Brien') FROM users WHERE id = 1`,
+		`SELECT count(*) + 0 * length(E'it\'s WHERE') FROM users`,
+		`SELECT count(*) + 0 * length(e'a\' -- b') FROM users WHERE id = 1`,
+		"SELECT count(*) + 0 * length(E'a' -- it's\n'b\\'c') FROM users WHERE id = 1",
+		`SELECT count(*) + 0 * length(E'\'' || 'C:\') FROM users WHERE id = 1`,
+		`SELECT count(*) + 0 * length('C:\') FROM users WHERE id = 1`,
+		"SELECT count(*) FROM users /* /* x */ it's */ WHERE id = 1",
+		"SELECT count(*) FROM users /* /* x */ WHERE id = 1 */",
+		"SELECT count(*) FROM users -- note\rWHERE id = 1",
+	} {
+		var n int
+		if err := db.QueryRow(q).Scan(&n); err != nil {
+			t.Fatalf("%q: %v", q, err)
+		}
+		if st, _ := parser.Parse(q); st.HasWhere != (n == 1) {
+			t.Errorf("%q: HasWhere = %v, but the server counted %d rows", q, st.HasWhere, n)
+		}
+		if _, err := p.Analyze(testCtx(t), q); err != nil {
+			t.Errorf("Analyze(%q): %v", q, err)
+		}
+	}
+}

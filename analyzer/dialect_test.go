@@ -107,6 +107,66 @@ func TestAnalyzeReadsMySQLCommentsAndStrings(t *testing.T) {
 	}
 }
 
+// Only Postgres has E strings, so their backslashes escape with the dialect
+// unknown too. No other Postgres string has escapes.
+func TestAnalyzeReadsPostgresEStrings(t *testing.T) {
+	const upd = "update-without-where"
+	for sql, want := range map[string]bool{
+		`UPDATE t SET n = E'O\'Brien' WHERE id = 1`:           false,
+		`UPDATE t SET n = e'O\'Brien' WHERE id = 1`:           false,
+		`UPDATE t SET n = E'it\'s where'`:                     true,
+		`UPDATE t SET n = E'a\' -- b' WHERE id = 1`:           false,
+		"UPDATE t SET n = E'a'\n'b\\'c' WHERE id = 1":         false,
+		"UPDATE t SET n = E'a' -- it's\n'b\\'c' WHERE id = 1": false,
+		`UPDATE t SET n = E'a\\' WHERE id = 1`:                false,
+		`UPDATE t SET n = E'\'', m = 'C:\' WHERE id = 1`:      false,
+		`UPDATE t SET n = 'C:\' WHERE id = 1`:                 false,
+		`UPDATE t SET n = nameE'x\' WHERE id = 1`:             false,
+		`UPDATE t SET n = $e$E'$e$ WHERE id = 1`:              false,
+		`UPDATE t SET n = E'unterminated\' WHERE id = 1`:      true,
+	} {
+		for _, d := range []Dialect{DialectUnknown, DialectPostgres} {
+			if got := filterByRule(Default().WithDialect(d).Analyze(sql), upd) > 0; got != want {
+				t.Errorf("%s: %s reported = %v on %q, want %v", d, upd, got, sql, want)
+			}
+		}
+	}
+}
+
+// Neither a comment between the parts of an E string nor its prefix is SQL.
+func TestAnalyzeEStringIsOneValue(t *testing.T) {
+	for _, q := range []string{
+		"UPDATE t SET n = E'a' -- was LIKE '%old%'\n'b' WHERE id = 1",
+		`UPDATE t SET a = 1 WHERE length(E'a\'b') > 2`,
+		`UPDATE t SET a = 1 WHERE length(E'ab') > 2`,
+	} {
+		for _, d := range []Dialect{DialectUnknown, DialectPostgres} {
+			if got := Default().WithDialect(d).Analyze(q); len(got) != 0 {
+				t.Errorf("%s: %q reported %v, want nothing", d, q, got[0].RuleName)
+			}
+		}
+	}
+	q := "SELECT a FROM t WHERE lower(name) = E'x' LIMIT 1"
+	if filterByRule(Default().Analyze(q), "non-sargable-predicate") != 1 {
+		t.Errorf("non-sargable-predicate not reported on %q", q)
+	}
+}
+
+// Postgres nests block comments and ends a line comment at a carriage return.
+func TestAnalyzeReadsPostgresComments(t *testing.T) {
+	a := Default().WithDialect(DialectPostgres)
+	for sql, want := range map[string]int{
+		"UPDATE t SET a = 1 /* /* x */ it's */ WHERE id = 1": 0,
+		"UPDATE t SET a = 1 /* /* x */ where */":             1,
+		"UPDATE t SET a = 1 -- note\rWHERE id = 1":           0,
+		"UPDATE t SET a = 1 /* where":                        1,
+	} {
+		if got := filterByRule(a.Analyze(sql), "update-without-where"); got != want {
+			t.Errorf("update-without-where reported %d times on %q, want %d", got, sql, want)
+		}
+	}
+}
+
 // A Postgres "#" is an operator, so what follows it is still SQL.
 func TestAnalyzeKeepsPostgresHashOperator(t *testing.T) {
 	q := "UPDATE t SET a = b #> '{x}' WHERE id = 1"

@@ -35,6 +35,13 @@ only before whitespace, and a backslash escapes a quote. Before,
 PostgreSQL uses `#` as an operator. Under `NO_BACKSLASH_ESCAPES`, a string
 ending in a backslash can still be misread.
 
+_Changed in 0.6._ It honors backslash escapes in PostgreSQL's `E'…'` strings,
+whatever the dialect. Before, `UPDATE t SET name = E'O\'Brien' WHERE id = 1`
+was reported as having no `WHERE`. With a PostgreSQL dialect it also reads
+nested block comments, and a `--` comment ended by a carriage return, as the
+server does; before, it ended the first at the inner `*/` and the second only
+at a newline.
+
 It is best-effort by design. A fact it cannot determine is left `false`
 (or zero), and rules treat that as "not detected", never "proven absent"
 — so the failure mode is a missed finding, not a spurious one. Every

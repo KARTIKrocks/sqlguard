@@ -15,6 +15,8 @@
 package pgparser
 
 import (
+	"strings"
+
 	"github.com/KARTIKrocks/sqlguard/analyzer"
 	"github.com/auxten/postgresql-parser/pkg/sql/parser"
 	"github.com/auxten/postgresql-parser/pkg/sql/sem/tree"
@@ -28,7 +30,7 @@ type Parser struct {
 // New returns a Postgres-dialect Parser that falls back to the
 // zero-dependency FallbackParser on parse failure.
 func New() *Parser {
-	return &Parser{fallback: analyzer.NewFallbackParser()}
+	return &Parser{fallback: analyzer.NewFallbackParser().WithDialect(analyzer.DialectPostgres)}
 }
 
 var _ analyzer.Parser = (*Parser)(nil)
@@ -48,7 +50,8 @@ func (p *Parser) Parse(sql string) (*analyzer.Statement, error) {
 		st = &analyzer.Statement{Raw: sql}
 	}
 
-	stmts, err := parser.Parse(sql)
+	// Postgres ends a "--" comment at a carriage return; the grammar does not.
+	stmts, err := parser.Parse(strings.ReplaceAll(sql, "\r", "\n"))
 	if err != nil || len(stmts) == 0 || stmts[0].AST == nil {
 		//nolint:nilerr // by contract a parse failure is non-fatal: return the
 		// best-effort fallback Statement (Exact=false), never an error, so a

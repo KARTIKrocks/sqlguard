@@ -82,13 +82,27 @@ the same version in lockstep.
   `DELETE FROM t # where is the filter?` reported nothing, while
   `UPDATE t SET name = 'O\'Brien' WHERE id = 1` and
   `UPDATE t SET n = 5--1 WHERE id = 1` were falsely reported as
-  `update-without-where`. With a MySQL dialect it now
-  reads both as MySQL's default `sql_mode` does; set `dialect: mysql` for
-  `sqlguard scan`, which cannot detect it. `mysqlparser` and `sqlguard
-  explain` do the same, so `explain` accepts a query that starts with a `#`
-  comment. **A scan with `dialect: mysql` may now report issues it missed.**
+  `update-without-where`. With a MySQL dialect it now reads both as MySQL's
+  default `sql_mode` does; set `dialect: mysql` for `sqlguard scan`, which
+  cannot detect it. `mysqlparser` and `sqlguard explain` do the same, so
+  `explain` accepts a query that starts with a `#` comment. **A scan with
+  `dialect: mysql` may now report issues it missed.**
   With the dialect unknown nothing changes, since `#` is an operator in
   PostgreSQL. `(*FallbackParser).WithDialect` is new.
+- **The rules read PostgreSQL `E'…'` strings and comments.** The default parser
+  ignored the backslash escapes of an `E'…'` string, so
+  `UPDATE t SET name = E'O\'Brien' WHERE id = 1` was falsely reported as
+  `update-without-where`, and a missing `WHERE` could be hidden by the word in
+  such a string. `lower(E'x')` no longer counts as a function on a column.
+  This needs no dialect set, since only PostgreSQL has these strings. With a
+  PostgreSQL dialect it also reads nested block comments, and a `--` comment
+  ended by a carriage return, as the server does; `pgparser` does the same for
+  the latter.
+- **`sqlguard explain` asks for `--allow-dml` in more hidden cases on
+  PostgreSQL.** A `DELETE` after a nested comment, a carriage return or an
+  escaped quote (`E'\''`, or `'\''` under `standard_conforming_strings = off`)
+  was taken for a `SELECT`. The transaction was read-only, so nothing could
+  change.
 - **A backtick-quoted identifier is no longer read as a clause** ([#99]).
   The default parser blanked string literals but not backtick runs, so
   ``DELETE FROM `where` `` counted a `WHERE` and a MySQL column named `limit`

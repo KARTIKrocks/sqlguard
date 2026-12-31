@@ -14,7 +14,9 @@ import (
 //
 // It reads one dialect's comments and strings, set by WithDialect or by the
 // Analyzer using it. Under MySQL, "#" opens a comment, "--" does only before
-// whitespace, and a backslash escapes a quote (the default sql_mode).
+// whitespace, and a backslash escapes a quote (the default sql_mode). Under
+// Postgres, block comments nest and a carriage return ends a line comment. A
+// backslash escapes in a Postgres E string in every dialect.
 type FallbackParser struct{ dialect Dialect }
 
 // NewFallbackParser returns the default zero-dependency parser.
@@ -135,8 +137,8 @@ var fbAddNonColumnKeywords = map[string]bool{
 func (p *FallbackParser) Parse(sql string) (*Statement, error) {
 	st := &Statement{Raw: sql, Exact: false}
 
-	mysql := p.dialect == DialectMySQL
-	noComments := stripComments(sql, mysql)
+	r := fallbackReading(p.dialect)
+	noComments := stripComments(sql, r)
 
 	// Leading-wildcard LIKE is detected before literal contents are blanked,
 	// because the pattern lives inside the literal. Comments are already gone,
@@ -146,7 +148,7 @@ func (p *FallbackParser) Parse(sql string) (*Statement, error) {
 		st.LeadingWildcardTermLen = leadingWildcardTermLen(noComments)
 	}
 
-	sanitized := blankStringLiterals(noComments, mysql)
+	sanitized := blankStringLiterals(noComments, r)
 
 	st.Kind = detectKind(sanitized)
 	st.HasWhere, st.HasLimit = scopedBounds(sanitized, st.Kind)
@@ -716,21 +718,23 @@ func detectKind(sanitized string) StmtKind {
 	return StmtOther
 }
 
+// fallbackReading returns the rules the parser reads dialect d's comments by.
+// SQLite's serve an unknown one: they are the plainest.
+func fallbackReading(d Dialect) serverReading {
+	return serverReading{mysql: d == DialectMySQL, sqlite: d != DialectMySQL && d != DialectPostgres}
+}
+
 // stripComments removes -- line comments and /* */ block comments, replacing
 // each with a single space so token boundaries are preserved. It does not
 // remove comment markers that appear inside string literals, including
-// Postgres dollar-quoted ones. With mysql it reads MySQL's comments, escapes
-// and backtick names.
-func stripComments(s string, mysql bool) string {
-	r := serverReading{mysql: mysql}
+// Postgres dollar-quoted ones. Comments and quotes are read as r does.
+func stripComments(s string, r serverReading) string {
 	var b strings.Builder
 	b.Grow(len(s))
 	for i := 0; i < len(s); {
 		switch c := s[i]; {
-		case c == '\'' || c == '"' || c == '`' && mysql:
-			j := scanQuotedRun(s, i, mysql && c != '`')
-			b.WriteString(s[i:j])
-			i = j
+		case c == '\'' || c == '"' || c == '`' && r.mysql:
+			i = copyQuoted(&b, s, i, r)
 		case c == '$':
 			// A dollar-quoted body is opaque: a -- or /* inside it is data,
 			// not a comment. Eating one would consume the body's closing
@@ -746,10 +750,10 @@ func stripComments(s string, mysql bool) string {
 			b.WriteString(s[i:j])
 			i = j
 		case r.opensLineComment(s, i):
-			i = skipLineComment(s, i)
+			i = r.skipLine(s, i)
 			b.WriteByte(' ')
 		case c == '/' && i+1 < len(s) && s[i+1] == '*':
-			i = skipBlockComment(s, i)
+			i, _ = skipNestedComment(s, i, r.commentDepth())
 			b.WriteByte(' ')
 		default:
 			b.WriteByte(c)
@@ -759,23 +763,26 @@ func stripComments(s string, mysql bool) string {
 	return b.String()
 }
 
-// skipLineComment returns the index of the newline (or end of input) that
-// terminates the line comment starting at i.
-func skipLineComment(s string, i int) int {
-	for i < len(s) && s[i] != '\n' {
-		i++
+// copyQuoted writes the quoted run at s[i] and returns the index past it. A
+// comment between the parts of an E string becomes a newline, which keeps the
+// string continued.
+func copyQuoted(b *strings.Builder, s string, i int, r serverReading) int {
+	end := skipQuoted(s, i, r)
+	if r.mysql || !opensEString(s, i) {
+		b.WriteString(s[i:end])
+		return end
 	}
-	return i
-}
-
-// skipBlockComment returns the index just past the */ that closes the block
-// comment starting at i (or end of input if unterminated).
-func skipBlockComment(s string, i int) int {
-	i += 2
-	for i+1 < len(s) && (s[i] != '*' || s[i+1] != '/') {
-		i++
+	for pg := (serverReading{}); i < end; {
+		if s[i] == '\'' {
+			j := scanQuotedRun(s, i, true)
+			b.WriteString(s[i:j])
+			i = j
+			continue
+		}
+		b.WriteByte('\n')
+		i = pg.skipBlank(s, i)
 	}
-	return i + 2
+	return end
 }
 
 // blankStringLiterals replaces the contents of every string literal with an
@@ -788,9 +795,9 @@ func skipBlockComment(s string, i int) int {
 // would read as having a LIMIT clause — and a stray quote in the body would
 // open a literal that runs to the end of the input.
 //
-// Backtick-quoted identifiers are reduced to `x` too. With mysql a backslash
-// escapes a quote.
-func blankStringLiterals(s string, mysql bool) string {
+// Backtick-quoted identifiers are reduced to `x` too, and an E string loses its
+// prefix, which would read as a column.
+func blankStringLiterals(s string, r serverReading) string {
 	var b strings.Builder
 	b.Grow(len(s))
 	for i := 0; i < len(s); {
@@ -805,10 +812,12 @@ func blankStringLiterals(s string, mysql bool) string {
 			}
 		}
 		if c == '\'' || c == '"' || (c == '`' && strings.IndexByte(s[i+1:], '`') >= 0) {
-			i = blankQuotedRun(&b, s, i, mysql && c != '`')
+			i = blankQuotedRun(&b, s, i, r)
 			continue
 		}
-		b.WriteByte(c)
+		if r.mysql || i+1 == len(s) || !opensEString(s, i+1) {
+			b.WriteByte(c)
+		}
 		i++
 	}
 	return b.String()
@@ -817,12 +826,30 @@ func blankStringLiterals(s string, mysql bool) string {
 // blankQuotedRun writes the quoted run starting at s[i] with its contents
 // removed and returns the index past it. A backtick run keeps one `x`, so a
 // quoted column under a function still reads as a column.
-func blankQuotedRun(b *strings.Builder, s string, i int, backslashEscapes bool) int {
+func blankQuotedRun(b *strings.Builder, s string, i int, r serverReading) int {
 	q := s[i]
 	b.WriteByte(q)
 	if q == '`' {
 		b.WriteByte('x')
 	}
 	b.WriteByte(q)
-	return scanQuotedRun(s, i, backslashEscapes)
+	return skipQuoted(s, i, r)
+}
+
+// skipQuoted returns the index past the quoted run at s[i]. A backslash escapes
+// a quote in MySQL's strings and in a Postgres E string.
+func skipQuoted(s string, i int, r serverReading) int {
+	if !r.mysql && opensEString(s, i) {
+		return skipEString(s, i)
+	}
+	return scanQuotedRun(s, i, r.mysql && s[i] != '`')
+}
+
+// opensEString reports whether the quote at s[i] follows an E that is not the
+// end of a longer name.
+func opensEString(s string, i int) bool {
+	if s[i] != '\'' || i == 0 || s[i-1]|0x20 != 'e' {
+		return false
+	}
+	return i == 1 || !isIdentByte(s[i-2]) && s[i-2] != '$'
 }
