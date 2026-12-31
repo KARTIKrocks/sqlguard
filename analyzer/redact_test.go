@@ -176,6 +176,17 @@ func TestRedactNoLeakAcrossDialectAmbiguity(t *testing.T) {
 		{"dollar body no server closes",
 			`SELECT $$it's topsecret`,
 			[]string{"topsecret"}},
+		// Bytes that lex differently in latin1, GBK and Shift JIS.
+		{"latin1 space after a double dash",
+			"SELECT 1 --\xa0it's\n, 'topsecret'", []string{"topsecret"}},
+		{"backslash inside a GBK character",
+			"SELECT '\\'', '\xbf\\', 'topsecret'", []string{"topsecret"}},
+		{"backslash inside a Shift JIS character",
+			"SELECT '\\'', '\xb1\x83\\', 'topsecret'", []string{"topsecret"}},
+		{"backslash inside a Big5 character",
+			"SELECT '\\'', '\x83\xbf\\', 'topsecret'", []string{"topsecret"}},
+		{"backslash splitting a GBK character",
+			"SELECT 'a\\', '\\\xc3\xa9\\', 'topsecret'", []string{"topsecret"}},
 		{"unterminated backtick", "SELECT `a, 'topsecret'", []string{"topsecret"}},
 		{"hex payload",
 			`SELECT * FROM u WHERE x = 0x4142414241424142`,
@@ -207,10 +218,12 @@ func TestRedactFollowsTheDialect(t *testing.T) {
 		in, want string
 	}{
 		{DialectMySQL, "SELECT a # it's a note\nFROM t WHERE c = 'x'", "SELECT a FROM t WHERE c = ?"},
+		{DialectMySQL, "SELECT 1 --\xa0it's\n, 'topsecret'", "SELECT ? ?"},
 		{DialectMySQL, "SELECT 5--1, 'x' FROM t", "SELECT ?--?, ? FROM t"},
 		{DialectPostgres, "SELECT a --it's a note\nFROM t WHERE c = 'x'", "SELECT a FROM t WHERE c = ?"},
 		{DialectPostgres, "SELECT a /* /* */ it's */ FROM t WHERE c = 'x'", "SELECT a FROM t WHERE c = ?"},
 		{DialectPostgres, "SELECT a #>> '{b,c}' FROM t WHERE d = 'x'", "SELECT a #>> ? FROM t WHERE d = ?"},
+		{DialectMySQL, "SELECT a FROM t WHERE b LIKE '%café\\_%' AND c = '[标签]'", "SELECT a FROM t WHERE b LIKE ? AND c = ?"},
 		{DialectUnknown, "SELECT a #>> '{b,c}' FROM t WHERE d = 'x'", "SELECT a #>> ? FROM t WHERE d = ?"},
 	} {
 		if got := New().WithDialect(c.dialect).Fingerprint(c.in); got != c.want {

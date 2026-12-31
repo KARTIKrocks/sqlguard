@@ -79,8 +79,7 @@ func checkEveryReadingMarked(t *testing.T, sql string, d Dialect) {
 			want := make([]byte, len(sql))
 			r.mark(sql, want, d, c)
 			for i := range want {
-				// Two parts of a continued E string may be marked apart.
-				if want[i]&^got[i] != 0 && !isSQLSpace(sql[i]) {
+				if want[i]&^got[i] != 0 {
 					t.Fatalf("%s: byte %d of %q is marked %b, but %s reads it as %b", d, i, sql, got[i], r.name, want[i])
 				}
 			}

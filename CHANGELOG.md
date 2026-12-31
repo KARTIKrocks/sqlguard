@@ -151,7 +151,8 @@ the same version in lockstep.
   includes SQLite, and a query with an apostrophe in a `$$…$$` body or a
   `--comment` without a space is redacted from there on. With the dialect
   known, redaction also strips MySQL `#` comments and keeps `5--1` as
-  arithmetic. Fingerprints of such unusual queries change.
+  arithmetic. MySQL connections using `latin1`, GBK, Big5 or Shift JIS are
+  covered too. Fingerprints of such unusual queries change.
 - **A `sqlguard:ignore` inside a value no longer suppresses findings in those
   same queries.** The directive now counts only if no server reading puts it
   inside quotes.

@@ -72,7 +72,14 @@ var serverReadings = []serverReading{
 
 // serves reports whether a server of dialect d can read a query as r does.
 func (r serverReading) serves(d Dialect) bool {
-	return d == DialectUnknown || !r.sqlite && r.mysql == (d == DialectMySQL)
+	switch d {
+	case DialectPostgres:
+		return r.postgres()
+	case DialectMySQL:
+		return r.mysql
+	default:
+		return true
+	}
 }
 
 func (r serverReading) postgres() bool { return !r.mysql && !r.sqlite }

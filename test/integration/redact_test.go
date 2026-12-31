@@ -59,6 +59,21 @@ func TestPostgres_ReturnedValueIsRedacted(t *testing.T) {
 	})
 }
 
+func TestMySQL_ReturnedValueIsRedactedInCharset(t *testing.T) {
+	for _, s := range mysqlServers {
+		for charset, head := range map[string]string{
+			"latin1": "SELECT --\xa0it's\n",
+			"gbk":    "SELECT '\\'' AS a, '\xbf\\' AS b, ",
+			"sjis":   "SELECT '\\'' AS a, '\xb1\x83\\' AS b, ",
+		} {
+			t.Run(s.name+"/"+charset, func(t *testing.T) {
+				db := connectWith(t, s.env, "mysql", "charset="+charset)
+				testReturnedValueIsRedacted(t, db, analyzer.DialectMySQL, []string{head})
+			})
+		}
+	}
+}
+
 func TestMySQL_ReturnedValueIsRedacted(t *testing.T) {
 	for _, s := range mysqlServers {
 		t.Run(s.name, func(t *testing.T) {

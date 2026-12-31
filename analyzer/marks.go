@@ -31,6 +31,80 @@ const (
 // so a caller must respect every mark rather than pick a reading.
 func markSQL(s string, d Dialect) []byte {
 	marks := make([]byte, len(s))
+	markReadings(s, marks, d)
+	for _, v := range charsetVariants(s, d) {
+		markReadings(v, marks, d)
+	}
+	return marks
+}
+
+// doubleByteCharsets are the client character sets with two-byte characters
+// that can end in ASCII punctuation. GB18030 pairs bytes as GBK does.
+var doubleByteCharsets = []struct {
+	name string
+	pair func(lead, trail byte) bool
+}{
+	{"gbk", func(l, t byte) bool {
+		return l >= 0x81 && l <= 0xfe && t >= 0x40 && t != 0x7f && t != 0xff
+	}},
+	{"big5", func(l, t byte) bool {
+		return l >= 0xa1 && l <= 0xf9 && (t >= 0x40 && t <= 0x7e || t >= 0xa1 && t <= 0xfe)
+	}},
+	{"sjis", func(l, t byte) bool {
+		return (l >= 0x81 && l <= 0x9f || l >= 0xe0 && l <= 0xfc) && t >= 0x40 && t != 0x7f && t <= 0xfc
+	}},
+}
+
+// charsetVariants returns s as a connection in another character set lexes it,
+// where that can differ: the same length, with the bytes that change meaning
+// replaced. See charsetDependent.
+func charsetVariants(s string, d Dialect) []string {
+	if r := (serverReading{mysql: d != DialectPostgres}); !r.charsetDependent(s) {
+		return nil
+	}
+	var out []string
+	add := func(b []byte) {
+		if v := string(b); v != s && !slices.Contains(out, v) {
+			out = append(out, v)
+		}
+	}
+	for _, cs := range doubleByteCharsets {
+		for _, escapes := range []bool{false, true} {
+			add(maskTrailBytes(s, cs.pair, escapes))
+		}
+	}
+	if d != DialectPostgres { // a high byte can be a space in latin1
+		b := []byte(s)
+		for i := range b {
+			if b[i] >= 0x80 && (strings.HasSuffix(s[:i], "--") || strings.HasPrefix(s[i+1:], "$")) {
+				b[i] = ' '
+			}
+		}
+		add(b)
+	}
+	return out
+}
+
+// maskTrailBytes returns s with punctuation that is the second half of a
+// character replaced. With escapes, a backslash escapes one byte, not one
+// character, as in MySQL.
+func maskTrailBytes(s string, pair func(lead, trail byte) bool, escapes bool) []byte {
+	b := []byte(s)
+	for i := 0; i+1 < len(b); i++ {
+		switch {
+		case escapes && b[i] == '\\':
+			i++
+		case pair(b[i], b[i+1]):
+			if i++; canEndCharacter(b[i]) {
+				b[i] = 'x'
+			}
+		}
+	}
+	return b
+}
+
+// markReadings adds to marks what each byte of s is under each reading.
+func markReadings(s string, marks []byte, d Dialect) {
 	f := featuresOf(s)
 	comments := []commentReading{commentPlain, commentSkipped, commentRun}
 	if !f.executable {
@@ -57,7 +131,6 @@ func markSQL(s string, d Dialect) []byte {
 	if i := mixedExecutables(s, f); i >= 0 {
 		setMarks(marks[i:], markLiteral)
 	}
-	return marks
 }
 
 // mixedExecutables returns where the first executable comment starts if s has

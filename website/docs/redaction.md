@@ -66,13 +66,15 @@ That output has lost the `AND secret =` structure, which is the deliberate
 trade: losing structure costs readability, and under-redacting leaks a value.
 Ordinary SQL reads the same everywhere and is unaffected.
 
-With the dialect unknown, an apostrophe in a `--comment` without a space, or in
-a `$$…$$` body, is ambiguous too and redacts the rest of the query. Different
-queries can then share a fingerprint, so set the dialect if you write either.
+_Changed in 0.6._ With the dialect unknown, an apostrophe in a `--comment`
+without a space, or in a `$$…$$` body, is ambiguous too and redacts the rest
+of the query. Different queries can then share a fingerprint, so set the
+dialect if you write either. Before, both were read as PostgreSQL reads them.
 
-_Changed in 0.6._ Before, only the backslash reading varied, and for the whole
-query at once. An apostrophe in a `#` or nested comment, or a query mixing
-`E'\''` with a string ending in a backslash, let the next value through.
+_Changed in 0.6._ Before, `#` comments were never stripped, only the backslash
+reading varied, and it varied for the whole query at once. An apostrophe in a
+`#` or nested comment, or a query mixing `E'\''` with a string ending in a
+backslash, let the next value through.
 
 One consequence is worth knowing about, because it reaches past readability:
 an over-redacted query has a **different fingerprint** from the same query
@@ -133,8 +135,9 @@ dialect wins:
    `gormguard` from the dialector. `bunguard` and `xormguard` cannot see the
    database when they are built, so pass `WithDialect` there.
 
-With the dialect unknown, the text of a `#` comment is kept, less its
-literals, because PostgreSQL uses `#` in operators such as `#>>`.
+_Changed in 0.6._ Under MySQL a `#` comment is stripped; before, its text was
+always kept. With the dialect unknown it still is, less its literals, because
+PostgreSQL uses `#` in operators such as `#>>`.
 
 A driver behind another wrapper, or SQLite, stays unknown, which keeps the
 dialect-agnostic behaviour described above.

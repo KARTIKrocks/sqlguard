@@ -127,6 +127,17 @@ func TestIsMultiStatementAcceptsOneStatement(t *testing.T) {
 	}
 }
 
+// A Dialect that is none of the constants must hedge like DialectUnknown.
+func TestInvalidDialectHedges(t *testing.T) {
+	a := New().WithDialect(DialectMySQL + 1)
+	if !a.IsMultiStatement(`SELECT '\''; DROP TABLE t`) {
+		t.Error("IsMultiStatement missed a separator only MySQL sees")
+	}
+	if got := a.Fingerprint("SELECT 1 AS `it's`, 'topsecret'"); contains(got, "topsecret") {
+		t.Errorf("Fingerprint leaks a value only MySQL sees: %q", got)
+	}
+}
+
 // One statement to every server of its dialect, several to the other one.
 func TestIsMultiStatementFollowsTheDialect(t *testing.T) {
 	for _, c := range []struct {
