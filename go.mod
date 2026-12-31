@@ -4,7 +4,7 @@ go 1.27
 
 require (
 	github.com/go-sql-driver/mysql v1.11.0
-	github.com/jackc/pgx/v5 v5.14.0
+	github.com/jackc/pgx/v5 v5.14.1
 	github.com/mattn/go-sqlite3 v1.14.55
 	github.com/spf13/cobra v1.10.2
 	golang.org/x/tools v0.54.0

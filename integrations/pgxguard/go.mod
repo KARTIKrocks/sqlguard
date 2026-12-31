@@ -4,7 +4,7 @@ go 1.27
 
 require (
 	github.com/KARTIKrocks/sqlguard v0.5.0
-	github.com/jackc/pgx/v5 v5.14.0
+	github.com/jackc/pgx/v5 v5.14.1
 )
 
 require (
