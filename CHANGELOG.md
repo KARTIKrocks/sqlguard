@@ -34,7 +34,7 @@ the same version in lockstep.
   The pins now live in `common.mk`, synced from `KARTIKrocks/go-build-tools`.
 - Dependencies updated. No sqlguard API changes, but some drivers dropped old
   servers or changed behaviour:
-  - `github.com/jackc/pgx/v5` v5.11.0 → v5.14.0 (CLI, `pgxguard`). Supports
+  - `github.com/jackc/pgx/v5` v5.11.0 → v5.14.1 (CLI, `pgxguard`). Supports
     PostgreSQL 15 through 19; 14 is no longer supported.
   - `github.com/go-sql-driver/mysql` v1.10.1 → v1.11.0 (CLI). Requires
     MySQL 8.0 or MariaDB 10.11 or later.
@@ -121,14 +121,15 @@ the same version in lockstep.
 
 ### Security
 
-- **pgx v5.14.0 fixes TLS and authentication checks that `sqlguard explain`
-  relies on.** `sslmode=verify-ca` without a root certificate accepted a
-  certificate for any host ([GHSA-w722-7wvf-5whx]); it now also checks the
-  host name, so a DSN that relied on this can stop connecting until
+- **pgx v5.14.1 brings fixes to TLS and authentication checks that `sqlguard
+  explain` relies on.** `sslmode=verify-ca` without a root certificate
+  accepted a certificate for any host ([GHSA-w722-7wvf-5whx]); it now also
+  checks the host name, so a DSN that relied on this can stop connecting until
   `sslrootcert` is set. `require_auth` and `channel_binding=require` could be
-  bypassed by an impersonating server ([GHSA-95fj-3fxw-g62g]). The update
-  also brings pgx's fixes for its simple protocol and `CopyFrom`, which
-  sqlguard itself does not use but a `pgxguard` application might.
+  bypassed by an impersonating server ([GHSA-95fj-3fxw-g62g]). The update also
+  brings pgx's fixes for `CopyFrom` and for SQL injection in its non-default
+  simple protocol, the latest in v5.14.1 ([GHSA-m6r9-8553-h4xj]). sqlguard
+  uses neither by default, but a `pgxguard` application might.
 - **`parsers/pgparser` no longer pulls a six-year-old gRPC stack.**
   `github.com/auxten/postgresql-parser` drags in `google.golang.org/grpc`,
   `google.golang.org/protobuf` and `github.com/sirupsen/logrus` transitively,
@@ -146,6 +147,7 @@ the same version in lockstep.
   consumers of the Go modules or to readers of the published site.
 
 [GHSA-w722-7wvf-5whx]: https://github.com/jackc/pgx/security/advisories/GHSA-w722-7wvf-5whx
+[GHSA-m6r9-8553-h4xj]: https://github.com/jackc/pgx/security/advisories/GHSA-m6r9-8553-h4xj
 [GHSA-95fj-3fxw-g62g]: https://github.com/jackc/pgx/security/advisories/GHSA-95fj-3fxw-g62g
 [#62]: https://github.com/KARTIKrocks/sqlguard/issues/62
 [#64]: https://github.com/KARTIKrocks/sqlguard/issues/64
