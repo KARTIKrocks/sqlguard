@@ -53,7 +53,8 @@ quote and then emits the next literal's contents as if they were query
 structure.
 
 So `Redact` reads the query each way a server of the
-[dialect](#the-dialect-hint) can, or of either dialect when it is unknown. A
+[dialect](#the-dialect-hint) can, or PostgreSQL, MySQL and SQLite when it is
+unknown. A
 byte that is inside a literal under _any_ reading is replaced:
 
 ```text
@@ -64,6 +65,10 @@ out: SELECT * FROM t WHERE path = ?
 That output has lost the `AND secret =` structure, which is the deliberate
 trade: losing structure costs readability, and under-redacting leaks a value.
 Ordinary SQL reads the same everywhere and is unaffected.
+
+With the dialect unknown, an apostrophe in a `--comment` without a space, or in
+a `$$…$$` body, is ambiguous too and redacts the rest of the query. Different
+queries can then share a fingerprint, so set the dialect if you write either.
 
 _Changed in 0.6._ Before, only the backslash reading varied, and for the whole
 query at once. An apostrophe in a `#` or nested comment, or a query mixing

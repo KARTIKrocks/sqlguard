@@ -147,9 +147,11 @@ the same version in lockstep.
   `Result.Query` and `Result.Fingerprint`. A PostgreSQL query mixing `E'\''`
   with a string ending in a backslash did the same. Redaction now reads the
   query each way a server can, as `sqlguard explain` does, and redacts a byte
-  that is in a literal under any of them. With the dialect known, it also
-  strips MySQL `#` comments and keeps `5--1` as arithmetic. Fingerprints of
-  such unusual queries change.
+  that is in a literal under any of them. With the dialect unknown, that
+  includes SQLite, and a query with an apostrophe in a `$$…$$` body or a
+  `--comment` without a space is redacted from there on. With the dialect
+  known, redaction also strips MySQL `#` comments and keeps `5--1` as
+  arithmetic. Fingerprints of such unusual queries change.
 - **A `sqlguard:ignore` inside a value no longer suppresses findings in those
   same queries.** The directive now counts only if no server reading puts it
   inside quotes.

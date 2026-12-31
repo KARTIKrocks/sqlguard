@@ -164,6 +164,18 @@ func TestRedactNoLeakAcrossDialectAmbiguity(t *testing.T) {
 		{"dollar signs as a MySQL name",
 			`SELECT a AS $$, 'x$$', 'topsecret'`,
 			[]string{"topsecret"}},
+		// Only one of these comments runs, depending on the server's version.
+		{"two executable comments",
+			`SELECT /*!99999 " */ /*!50000 "'"' */ ', 'topsecret' */`,
+			[]string{"topsecret"}},
+		// SQLite: "--" needs no space, and comments do not nest.
+		{"sqlite comments",
+			"SELECT /* /api/* */ a, --isn't\n'topsecret'",
+			[]string{"topsecret"}},
+		// A server that rejects the query still leaves it to be reported.
+		{"dollar body no server closes",
+			`SELECT $$it's topsecret`,
+			[]string{"topsecret"}},
 		{"unterminated backtick", "SELECT `a, 'topsecret'", []string{"topsecret"}},
 		{"hex payload",
 			`SELECT * FROM u WHERE x = 0x4142414241424142`,
@@ -204,6 +216,40 @@ func TestRedactFollowsTheDialect(t *testing.T) {
 		if got := New().WithDialect(c.dialect).Fingerprint(c.in); got != c.want {
 			t.Errorf("%s: Fingerprint(%q)\n got: %q\nwant: %q", c.dialect, c.in, got, c.want)
 		}
+	}
+}
+
+// A number is redacted unless every reading puts it inside a quoted name.
+func TestRedactNumberInAName(t *testing.T) {
+	for _, c := range []struct {
+		dialect Dialect
+		in      string
+	}{
+		{DialectPostgres, `SELECT 1 FROM t WHERE p = 'x\' AND q = 'y" ' AND n = 4111 AND "b" = 1`},
+		{DialectUnknown, "SELECT $$`$$, 4111, '`'"},
+	} {
+		if got := New().WithDialect(c.dialect).Fingerprint(c.in); contains(got, "4111") {
+			t.Errorf("%s: Fingerprint(%q) leaks the number: %q", c.dialect, c.in, got)
+		}
+	}
+	const q = "SELECT `2024_events` FROM t"
+	if got := New().WithDialect(DialectMySQL).Fingerprint(q); got != q {
+		t.Errorf("mysql: Fingerprint(%q) = %q, want it unchanged", q, got)
+	}
+}
+
+// A comment only some servers leave open must not swallow the statement.
+func TestRedactKeepsStatementAfterComment(t *testing.T) {
+	const q = "/* route=/api/* */ SELECT * FROM users WHERE id = 1"
+	const want = "SELECT * FROM users WHERE id = ?"
+	for _, d := range []Dialect{DialectUnknown, DialectMySQL} {
+		if got := New().WithDialect(d).Fingerprint(q); got != want {
+			t.Errorf("%s: Fingerprint(%q) = %q, want %q", d, q, got, want)
+		}
+	}
+	// Open on every server: all of it is comment.
+	if got := Fingerprint("SELECT a /* topsecret"); got != "SELECT a" {
+		t.Errorf("Fingerprint of an unclosed comment = %q", got)
 	}
 }
 

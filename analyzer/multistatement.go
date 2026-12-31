@@ -45,6 +45,10 @@ type serverReading struct {
 	// "#" comments, "--" only before a space, no E strings, block comments
 	// that do not nest, and executable comments.
 	mysql bool
+	// sqlite selects SQLite's rules, which are Postgres' without E strings,
+	// nested comments or a carriage return ending a line, plus backtick names.
+	// It has no Dialect of its own.
+	sqlite bool
 	// dollar reads $tag$...$tag$ as a string. MySQL gained it in 8.0.
 	dollar bool
 	// escapeSingle and escapeDouble honor backslashes in '...' and "...".
@@ -63,12 +67,15 @@ var serverReadings = []serverReading{
 	// sql_mode NO_BACKSLASH_ESCAPES
 	{name: "mysql-nobackslash", mysql: true},
 	{name: "mysql-nobackslash-dollar", mysql: true, dollar: true},
+	{name: "sqlite", sqlite: true},
 }
 
 // serves reports whether a server of dialect d can read a query as r does.
 func (r serverReading) serves(d Dialect) bool {
-	return d == DialectUnknown || r.mysql == (d == DialectMySQL)
+	return d == DialectUnknown || !r.sqlite && r.mysql == (d == DialectMySQL)
 }
+
+func (r serverReading) postgres() bool { return !r.mysql && !r.sqlite }
 
 // separates reports whether, under r, s holds a ";" followed by more SQL.
 func (r serverReading) separates(s string) bool {
@@ -166,13 +173,18 @@ func (r serverReading) skipBlank(s string, i int) int {
 	case r.opensLineComment(s, i):
 		return r.skipLine(s, i)
 	case strings.HasPrefix(s[i:], "/*") && (!r.mysql || !isExecutableComment(s, i)):
-		depth := 1
-		if !r.mysql {
-			depth = math.MaxInt
-		}
-		return skipNestedComment(s, i, depth)
+		j, _ := skipNestedComment(s, i, r.commentDepth())
+		return j
 	}
 	return i
+}
+
+// commentDepth returns how many levels deep block comments nest.
+func (r serverReading) commentDepth() int {
+	if r.postgres() {
+		return math.MaxInt
+	}
+	return 1
 }
 
 func (r serverReading) opensLineComment(s string, i int) bool {
@@ -189,7 +201,7 @@ func (r serverReading) opensLineComment(s string, i int) bool {
 // Only Postgres ends a line at a bare carriage return.
 func (r serverReading) skipLine(s string, i int) int {
 	ends := "\n"
-	if !r.mysql {
+	if r.postgres() {
 		ends = "\r\n"
 	}
 	if j := strings.IndexAny(s[i:], ends); j >= 0 {
@@ -199,15 +211,15 @@ func (r serverReading) skipLine(s string, i int) int {
 }
 
 // skipNestedComment returns the index past the block comment at i, counting
-// nested comments up to maxDepth levels.
-func skipNestedComment(s string, i, maxDepth int) int {
+// nested comments up to maxDepth levels, and whether the comment is closed.
+func skipNestedComment(s string, i, maxDepth int) (end int, closed bool) {
 	depth := 1
 	for i += 2; i < len(s); {
 		switch {
 		case strings.HasPrefix(s[i:], "*/"):
 			i += 2
 			if depth--; depth == 0 {
-				return i
+				return i, true
 			}
 		case depth < maxDepth && strings.HasPrefix(s[i:], "/*"):
 			i += 2
@@ -216,7 +228,7 @@ func skipNestedComment(s string, i, maxDepth int) int {
 			i++
 		}
 	}
-	return len(s)
+	return len(s), false
 }
 
 // isExecutableComment reports whether s[i] opens a comment whose body MySQL or
@@ -233,7 +245,7 @@ func (r serverReading) skipToken(s string, i int) int {
 		return scanQuotedRun(s, i, r.escapeSingle)
 	case c == '"':
 		return scanQuotedRun(s, i, r.escapeDouble)
-	case c == '`' && r.mysql:
+	case c == '`' && !r.postgres():
 		return scanQuotedRun(s, i, false)
 	case c == '$' && r.dollar:
 		if j, _, ok := scanDollarQuoted(s, i); ok {
@@ -254,7 +266,7 @@ func (r serverReading) skipName(s string, i int) int {
 		j++
 	}
 	isE := j == i+1 && s[i]|0x20 == 'e'
-	if isE && !r.mysql && j < len(s) && s[j] == '\'' {
+	if isE && r.postgres() && j < len(s) && s[j] == '\'' {
 		return skipEString(s, j)
 	}
 	return j

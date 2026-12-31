@@ -73,6 +73,9 @@ func checkEveryReadingMarked(t *testing.T, sql string, d Dialect) {
 			continue
 		}
 		for _, c := range []commentReading{commentPlain, commentSkipped, commentRun} {
+			if c != commentPlain && !r.mysql {
+				continue
+			}
 			want := make([]byte, len(sql))
 			r.mark(sql, want, d, c)
 			for i := range want {

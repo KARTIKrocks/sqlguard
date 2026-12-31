@@ -46,7 +46,7 @@ func parseIgnoreDirective(sql string) (ignoreAll bool, ignored map[string]bool) 
 // isCommentOnly reports whether a byte with marks m is in a comment under some
 // reading and in quotes under none.
 func isCommentOnly(m byte) bool {
-	return m&(markComment|markHashComment) != 0 && m&(markLiteral|markName) == 0
+	return (isComment(m) || m&markHashComment != 0) && m&(markLiteral|markName) == 0
 }
 
 // ParseIgnoreComment parses the text of a single comment for a

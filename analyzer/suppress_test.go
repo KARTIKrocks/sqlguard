@@ -48,6 +48,8 @@ func TestParseIgnoreDirective(t *testing.T) {
 		{"nested comment holding a quote", `SELECT * FROM t /* /* */ ' */ WHERE c = '-- sqlguard:ignore'`, false, nil},
 		{"comment ended by a carriage return", "SELECT * FROM t -- it's\r WHERE c = '-- sqlguard:ignore'", false, nil},
 
+		{"sqlite comments", "SELECT /* /api/* */ a, --isn't\n'topsecret -- sqlguard:ignore'", false, nil},
+
 		// Markers only some dialects accept: a genuine comment still counts,
 		// but a marker that is an operator elsewhere cannot reach into a literal.
 		{"hash before a literal", "SELECT * FROM t WHERE flags # 4 = 0 AND note = 'sqlguard:ignore'", false, nil},

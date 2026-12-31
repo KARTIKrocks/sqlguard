@@ -37,11 +37,10 @@ func Redact(sql string) string { return redact(sql, DialectUnknown) }
 // markSQL). Each comment becomes a space.
 func redact(sql string, d Dialect) string {
 	marks := markSQL(sql, d)
-	comment := markComment
-	if d == DialectMySQL {
+	strip := func(m byte) bool {
 		// With the dialect unknown a "#" can be an operator, so what follows
 		// it is kept, less its literals.
-		comment |= markHashComment
+		return isComment(m) || d == DialectMySQL && m&markHashComment != 0
 	}
 
 	var b strings.Builder
@@ -57,12 +56,12 @@ func redact(sql string, d Dialect) string {
 			for next < len(sql) && marks[next]&markLiteral != 0 {
 				next++
 			}
-		case m&comment != 0:
+		case strip(m):
 			c = ' '
-			for next < len(sql) && marks[next]&comment != 0 && marks[next]&markLiteral == 0 {
+			for next < len(sql) && strip(marks[next]) && marks[next]&markLiteral == 0 {
 				next++
 			}
-		case m&markName == 0 && isDigit(c) && !suppressesNumber(prev):
+		case (m&markName == 0 || m&markPlain != 0) && isDigit(c) && !suppressesNumber(prev):
 			c = '?'
 			next = scanNumber(sql, i)
 		}

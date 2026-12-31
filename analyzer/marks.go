@@ -5,12 +5,13 @@ import (
 	"strings"
 )
 
-// What a byte of a query is under at least one server's reading. A byte with
-// no mark is plain query structure under all of them.
+// What a byte of a query is under at least one server's reading.
 const (
-	markLiteral     byte = 1 << iota // a string, quotes included
+	markPlain       byte = 1 << iota // query structure, or a number
+	markLiteral                      // a string, quotes included
 	markName                         // a quoted identifier
 	markComment                      // a -- or /* */ comment
+	markOpenComment                  // a /* comment that is never closed
 	markHashComment                  // a MySQL # comment, an operator in Postgres
 )
 
@@ -53,7 +54,36 @@ func markSQL(s string, d Dialect) []byte {
 			}
 		}
 	}
+	if i := mixedExecutables(s, f); i >= 0 {
+		setMarks(marks[i:], markLiteral)
+	}
 	return marks
+}
+
+// mixedExecutables returns where the first executable comment starts if s has
+// several and one holds a quote or a comment marker, or -1. A server can skip
+// one and run the next, and mark reads them all alike, so what follows is
+// uncertain.
+func mixedExecutables(s string, f features) int {
+	if !f.executable {
+		return -1
+	}
+	first, count, risky := -1, 0, false
+	for i := range len(s) {
+		if !isExecutableComment(s, i) {
+			continue
+		}
+		if count++; first < 0 {
+			first = i
+		}
+		body, _, _ := strings.Cut(s[i+2:], "*/")
+		risky = risky || strings.ContainsAny(body, "'\"`#$\\") ||
+			strings.Contains(body, "--") || strings.Contains(body, "/*")
+	}
+	if count < 2 || !risky {
+		return -1
+	}
+	return first
 }
 
 // features are the constructs in a query that readings can disagree about.
@@ -92,6 +122,7 @@ func (f features) simplify(r serverReading) serverReading {
 	}
 	// Only a backslash makes an E string differ from a plain one.
 	r.mysql = r.mysql && (f.markers || f.backslash)
+	r.sqlite = r.sqlite && (f.markers || f.backslash)
 	return r
 }
 
@@ -109,24 +140,14 @@ func (r serverReading) mark(s string, marks []byte, d Dialect, c commentReading)
 			i += 2
 			continue
 		}
-		if r.mysql && isExecutableComment(s, i) {
-			if c == commentRun {
-				j := i + strings.IndexByte(s[i:], '!') + 1
-				setMarks(marks[i:j], markComment)
-				inBody = true
-				i = j
-				continue
-			}
-			j := skipNestedComment(s, i, int(c)+1)
+		if c == commentRun && r.mysql && isExecutableComment(s, i) {
+			j := i + strings.IndexByte(s[i:], '!') + 1
 			setMarks(marks[i:j], markComment)
+			inBody = true
 			i = j
 			continue
 		}
-		if j := r.skipBlank(s, i); j > i {
-			m := markComment
-			if s[i] == '#' {
-				m = markHashComment
-			}
+		if j, m := r.comment(s, i, c); j > i {
 			setMarks(marks[i:j], m)
 			i = j
 			continue
@@ -135,13 +156,33 @@ func (r serverReading) mark(s string, marks []byte, d Dialect, c commentReading)
 	}
 }
 
+// comment returns the index past the comment at s[i] and its mark, or i if
+// there is none. An executable comment is read as c, plain or skipped.
+func (r serverReading) comment(s string, i int, c commentReading) (int, byte) {
+	if !strings.HasPrefix(s[i:], "/*") {
+		if s[i] == '#' {
+			return r.skipBlank(s, i), markHashComment
+		}
+		return r.skipBlank(s, i), markComment
+	}
+	depth := r.commentDepth()
+	if c == commentSkipped && isExecutableComment(s, i) {
+		depth = 2
+	}
+	j, closed := skipNestedComment(s, i, depth)
+	if !closed {
+		return j, markOpenComment
+	}
+	return j, markComment
+}
+
 // markToken marks the token at s[i] and returns the index past it.
 func (r serverReading) markToken(s string, marks []byte, i int, d Dialect) int {
 	j := r.skipToken(s, i)
 	switch c := s[i]; {
 	case c == '\'', c == '$' && j > i+1:
 		setMarks(marks[i:j], markLiteral)
-	case c == '"', c == '`' && r.mysql:
+	case c == '"', c == '`' && !r.postgres():
 		m := markLiteral // a value, or unterminated
 		_, closed := scanQuotedRunClosed(s[i:j], 0, c == '"' && r.escapeDouble)
 		if closed && (c == '`' || doubleQuotedIsIdent(s[i+1:j-1], d)) {
@@ -149,9 +190,18 @@ func (r serverReading) markToken(s string, marks []byte, i int, d Dialect) int {
 		}
 		setMarks(marks[i:j], m)
 	case j > i+1 && s[i+1] == '\'': // an E string
+		setMarks(marks[i:i+1], markPlain)
 		setMarks(marks[i+1:j], markLiteral)
+	default:
+		setMarks(marks[i:j], markPlain)
 	}
 	return j
+}
+
+// isComment reports whether a byte with marks m is in a comment. One that some
+// server leaves open counts only if no other server reads query text there.
+func isComment(m byte) bool {
+	return m&markComment != 0 || m&markOpenComment != 0 && m&(markPlain|markName) == 0
 }
 
 func setMarks(marks []byte, m byte) {
