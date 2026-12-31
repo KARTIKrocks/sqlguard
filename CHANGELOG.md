@@ -29,10 +29,31 @@ the same version in lockstep.
   function first**, `NewQueryTracker(fingerprint, threshold, window,
   severity, reportFn)`. Pass the analyzer's `Fingerprint` so N+1 groups by
   its dialect.
-- `golangci-lint` pinned to v2.14.0 (was v2.13.2).
+- Development tools repinned: `golangci-lint` v2.16.0 (was v2.13.2),
+  `goimports` v0.54.0 (was v0.50.0) and `govulncheck` v1.11.0 (was v1.8.0).
+  The pins now live in `common.mk`, synced from `KARTIKrocks/go-build-tools`.
+- Dependencies updated. No sqlguard API changes, but some drivers dropped old
+  servers or changed behaviour:
+  - `github.com/jackc/pgx/v5` v5.11.0 → v5.14.0 (CLI, `pgxguard`). Supports
+    PostgreSQL 15 through 19; 14 is no longer supported.
+  - `github.com/go-sql-driver/mysql` v1.10.1 → v1.11.0 (CLI). Requires
+    MySQL 8.0 or MariaDB 10.11 or later.
+  - `github.com/uptrace/bun` v1.2.18 → v1.3.0 (`bunguard`).
+  - `xorm.io/xorm` v1.4.1 → v1.7.1 (`xormguard`).
+  - `golang.org/x/tools` v0.50.0 → v0.54.0 (CLI).
+- The pgx docs show how to install `pgxguard` with pgx 5.14's `pgx.Connect2`
+  and `pgxpool.New2`, and why batch statements still get no `slow-query`
+  finding now that pgx 5.12 exposes a per-query read time.
 
 ### Fixed
 
+- **`sqlguard scan` no longer skips native pgx queries.** The scanner chose
+  the SQL argument by method name, so for `tx.Exec(ctx, "DELETE FROM t")` it
+  read `ctx` as the query, could not resolve it, and reported no issues with
+  exit code 0. A first argument that is, or implements, `context.Context` is
+  now skipped by type, on any receiver. pgx's `Prepare(ctx, name, sql)` and
+  `(*pgx.Batch).Queue(sql, …)` are scanned too. **A scan that used to pass may
+  now report real issues and exit 1.**
 - **MySQL `"double-quoted"` values are redacted** ([#62]). MySQL's default
   `sql_mode` reads `"…"` as a string, and redaction kept every double-quoted
   run as an identifier, so `WHERE email = "alice@example.com"` reached the
@@ -100,6 +121,14 @@ the same version in lockstep.
 
 ### Security
 
+- **pgx v5.14.0 fixes TLS and authentication checks that `sqlguard explain`
+  relies on.** `sslmode=verify-ca` without a root certificate accepted a
+  certificate for any host ([GHSA-w722-7wvf-5whx]); it now also checks the
+  host name, so a DSN that relied on this can stop connecting until
+  `sslrootcert` is set. `require_auth` and `channel_binding=require` could be
+  bypassed by an impersonating server ([GHSA-95fj-3fxw-g62g]). The update
+  also brings pgx's fixes for its simple protocol and `CopyFrom`, which
+  sqlguard itself does not use but a `pgxguard` application might.
 - **`parsers/pgparser` no longer pulls a six-year-old gRPC stack.**
   `github.com/auxten/postgresql-parser` drags in `google.golang.org/grpc`,
   `google.golang.org/protobuf` and `github.com/sirupsen/logrus` transitively,
@@ -116,6 +145,8 @@ the same version in lockstep.
   `colord` and `serialize-javascript`. Build-time only — nothing here ships to
   consumers of the Go modules or to readers of the published site.
 
+[GHSA-w722-7wvf-5whx]: https://github.com/jackc/pgx/security/advisories/GHSA-w722-7wvf-5whx
+[GHSA-95fj-3fxw-g62g]: https://github.com/jackc/pgx/security/advisories/GHSA-95fj-3fxw-g62g
 [#62]: https://github.com/KARTIKrocks/sqlguard/issues/62
 [#64]: https://github.com/KARTIKrocks/sqlguard/issues/64
 [#65]: https://github.com/KARTIKrocks/sqlguard/issues/65
