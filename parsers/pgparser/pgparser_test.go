@@ -252,6 +252,10 @@ func TestParser_NeverAddsFindingTheFallbackDoesNot(t *testing.T) {
 	// Fallback-only findings are expected and allowed: they are the false
 	// positives the grammar exists to drop.
 	corpus := []string{
+		`UPDATE t SET a = E'it\'s where'`,
+		`UPDATE t SET a = E'O\'Brien' WHERE id = 1`,
+		"UPDATE t SET a = 1 /* /* x */ where */",
+		"UPDATE t SET a = 1 -- note\rWHERE id = 1",
 		"INSERT INTO t DEFAULT VALUES",
 		"INSERT INTO t DEFAULT VALUES RETURNING id",
 		// UPSERT is accepted by the CockroachDB-derived grammar behind this
@@ -332,7 +336,7 @@ func TestParser_NeverAddsFindingTheFallbackDoesNot(t *testing.T) {
 		"WITH c AS (SELECT id FROM u WHERE x = 1) DELETE FROM t",
 	}
 
-	fallback := analyzer.Default()
+	fallback := analyzer.Default().WithDialect(analyzer.DialectPostgres)
 	exact := analyzer.Default().WithParser(New())
 	coreKnows := fallbackKnowsInsertLikeKeywords()
 	coreScopes := fallbackScopesWhereLimit()

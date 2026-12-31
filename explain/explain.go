@@ -182,24 +182,30 @@ func (p *PlanAnalyzer) validate(query string) (string, analyzer.StmtKind, error)
 	}
 }
 
-// Rewrites that make the parser read a query as a MySQL server that takes
-// backslashes literally, or that runs executable comments.
+// Rewrites that make the parser read a query as a server with other settings
+// does: MySQL taking backslashes literally or running executable comments, and
+// Postgres honoring backslashes in every string.
 var (
 	literalBackslashes = strings.NewReplacer(`\`, "^")
 	runComments        = strings.NewReplacer("/*!", " ", "/*M!", " ")
+	honorBackslashes   = strings.NewReplacer(`\\`, "^^", `\'`, "''")
 )
 
-// classify returns the statement kind. On MySQL, whether a backslash or an
-// executable comment hides a DML keyword depends on the server, so q is a
-// SELECT only if no combination of the two readings finds DML.
+// classify returns the statement kind. Whether a backslash, or on MySQL an
+// executable comment, hides a DML keyword depends on the server, so q is a
+// SELECT only if no reading finds DML.
 func (p *PlanAnalyzer) classify(q string) analyzer.StmtKind {
 	parser := analyzer.NewFallbackParser().WithDialect(p.lexer.Dialect())
 	st, _ := parser.Parse(q)
-	if p.dialect != "mysql" || st.Kind != analyzer.StmtSelect {
+	if st.Kind != analyzer.StmtSelect {
 		return st.Kind
 	}
-	literal := literalBackslashes.Replace(q)
-	for _, v := range []string{literal, runComments.Replace(q), runComments.Replace(literal)} {
+	others := []string{honorBackslashes.Replace(q)}
+	if p.dialect == "mysql" {
+		literal := literalBackslashes.Replace(q)
+		others = []string{literal, runComments.Replace(q), runComments.Replace(literal)}
+	}
+	for _, v := range others {
 		if other, _ := parser.Parse(v); isDML(other.Kind) {
 			return other.Kind
 		}

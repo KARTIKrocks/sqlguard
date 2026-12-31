@@ -112,8 +112,9 @@ reviews:
         vary quoting under a known dialect, so such a reading must be safe
         under them too or be opt-in. The FallbackParser is the one exception: a
         rule needs a single structure, so under MySQL it reads comments and
-        strings as the default sql_mode does. It must never decide what Redact
-        keeps or what IsMultiStatement sees.
+        strings as the default sql_mode does, and in every dialect it honors
+        the escapes of an E'...' string, which only Postgres has. It must never
+        decide what Redact keeps or what IsMultiStatement sees.
         An in-SQL sqlguard:ignore directive counts only inside a comment span:
         parseIgnoreDirective lexes the SQL and matches the directive only in
         comment text, because a regex anchored on a comment marker also matched

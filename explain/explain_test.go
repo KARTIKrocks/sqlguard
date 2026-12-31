@@ -120,6 +120,12 @@ func TestValidateReadsCommentsAndEscapes(t *testing.T) {
 		{"mysql", "WITH c AS (SELECT 1) /*!50000 DELETE FROM t */", analyzer.StmtDelete},
 		{"mysql", `WITH c AS (SELECT 'it\'s' AS a) /*!50000 DELETE FROM t */`, analyzer.StmtDelete},
 		{"mysql", `WITH c AS (SELECT 'x\' AS a) /*!50000 DELETE FROM t */`, analyzer.StmtDelete},
+		{"postgres", `WITH c AS (SELECT E'\'' AS a) DELETE FROM t WHERE b = 'x'`, analyzer.StmtDelete},
+		// DML under standard_conforming_strings = off.
+		{"postgres", `WITH c AS (SELECT '\'' AS a) DELETE FROM t WHERE b = 'x'`, analyzer.StmtDelete},
+		{"postgres", "WITH c AS (SELECT 1) /* /* */ ' */ DELETE FROM t WHERE b = 'x'", analyzer.StmtDelete},
+		{"postgres", "WITH c AS (SELECT 1) -- x\rDELETE FROM t", analyzer.StmtDelete},
+		{"postgres", `WITH c AS (SELECT 'C:\' AS a) SELECT * FROM c`, analyzer.StmtSelect},
 		// Postgres never runs a comment.
 		{"postgres", "WITH c AS (SELECT 1) /*! delete later */ SELECT * FROM c", analyzer.StmtSelect},
 	}

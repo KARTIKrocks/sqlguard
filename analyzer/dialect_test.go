@@ -107,6 +107,95 @@ func TestAnalyzeReadsMySQLCommentsAndStrings(t *testing.T) {
 	}
 }
 
+// Only Postgres has E strings, so their backslashes escape with the dialect
+// unknown too. No other Postgres string has escapes.
+func TestAnalyzeReadsPostgresEStrings(t *testing.T) {
+	const upd = "update-without-where"
+	for sql, want := range map[string]bool{
+		`UPDATE t SET n = E'O\'Brien' WHERE id = 1`:           false,
+		`UPDATE t SET n = e'O\'Brien' WHERE id = 1`:           false,
+		`UPDATE t SET n = E'it\'s where'`:                     true,
+		`UPDATE t SET n = E'a\' -- b' WHERE id = 1`:           false,
+		"UPDATE t SET n = E'a'\n'b\\'c' WHERE id = 1":         false,
+		"UPDATE t SET n = E'a' -- it's\n'b\\'c' WHERE id = 1": false,
+		`UPDATE t SET n = E'a\\' WHERE id = 1`:                false,
+		`UPDATE t SET n = E'\'', m = 'C:\' WHERE id = 1`:      false,
+		`UPDATE t SET n = 'C:\' WHERE id = 1`:                 false,
+		`UPDATE t SET n = nameE'x\' WHERE id = 1`:             false,
+		`UPDATE t SET n = $e$E'$e$ WHERE id = 1`:              false,
+		`UPDATE t SET n = E'unterminated\' WHERE id = 1`:      true,
+	} {
+		for _, d := range []Dialect{DialectUnknown, DialectPostgres} {
+			if got := filterByRule(Default().WithDialect(d).Analyze(sql), upd) > 0; got != want {
+				t.Errorf("%s: %s reported = %v on %q, want %v", d, upd, got, sql, want)
+			}
+		}
+	}
+}
+
+// Neither a comment between the parts of an E string nor its prefix is SQL.
+func TestAnalyzeEStringIsOneValue(t *testing.T) {
+	for _, q := range []string{
+		"UPDATE t SET n = E'a' -- was LIKE '%old%'\n'b' WHERE id = 1",
+		`UPDATE t SET a = 1 WHERE length(E'a\'b') > 2`,
+		`UPDATE t SET a = 1 WHERE length(E'ab') > 2`,
+	} {
+		for _, d := range []Dialect{DialectUnknown, DialectPostgres} {
+			if got := Default().WithDialect(d).Analyze(q); len(got) != 0 {
+				t.Errorf("%s: %q reported %v, want nothing", d, q, got[0].RuleName)
+			}
+		}
+	}
+	q := "SELECT a FROM t WHERE lower(name) = E'x' LIMIT 1"
+	if filterByRule(Default().Analyze(q), "non-sargable-predicate") != 1 {
+		t.Errorf("non-sargable-predicate not reported on %q", q)
+	}
+}
+
+// A LIKE inside a value or a quoted name is not a predicate.
+func TestAnalyzeIgnoresLikeInsideQuotes(t *testing.T) {
+	for sql, want := range map[string]int{
+		`SELECT E'a\' -- LIKE "%foo%"'`:                              0,
+		`SELECT a FROM t WHERE n = 'x LIKE "%foo%"' LIMIT 1`:         0,
+		`SELECT a FROM t WHERE n = 'x LIKE ''%foo%''' LIMIT 1`:       0,
+		`SELECT a FROM t WHERE n = $$x LIKE '%foo%'$$ LIMIT 1`:       0,
+		"SELECT `x LIKE '%foo%'` FROM t LIMIT 1":                     0,
+		`SELECT a FROM t WHERE n = 'LIKE' AND m LIKE '%foo' LIMIT 1`: 1,
+		`SELECT a FROM t WHERE n = E'\'' AND m ILIKE '%foo' LIMIT 1`: 1,
+	} {
+		for _, d := range []Dialect{DialectUnknown, DialectPostgres, DialectMySQL} {
+			if got := filterByRule(Default().WithDialect(d).Analyze(sql), "leading-wildcard"); got != want {
+				t.Errorf("%s: leading-wildcard reported %d times on %q, want %d", d, got, sql, want)
+			}
+		}
+	}
+	// The term length must come from the predicate, not from the value.
+	st, _ := NewFallbackParser().Parse(`SELECT a FROM t WHERE n = 'LIKE "%longterm"' AND m LIKE '%ab'`)
+	if st.LeadingWildcardTermLen != 2 {
+		t.Errorf("LeadingWildcardTermLen = %d, want 2", st.LeadingWildcardTermLen)
+	}
+	// A query cut off inside the pattern has no known term length.
+	st, _ = NewFallbackParser().Parse(`SELECT a FROM t WHERE m LIKE '%ab`)
+	if !st.LeadingWildcardLike || st.LeadingWildcardTermLen != 0 {
+		t.Errorf("cut-off pattern: found %v, length %d, want true, 0", st.LeadingWildcardLike, st.LeadingWildcardTermLen)
+	}
+}
+
+// Postgres nests block comments and ends a line comment at a carriage return.
+func TestAnalyzeReadsPostgresComments(t *testing.T) {
+	a := Default().WithDialect(DialectPostgres)
+	for sql, want := range map[string]int{
+		"UPDATE t SET a = 1 /* /* x */ it's */ WHERE id = 1": 0,
+		"UPDATE t SET a = 1 /* /* x */ where */":             1,
+		"UPDATE t SET a = 1 -- note\rWHERE id = 1":           0,
+		"UPDATE t SET a = 1 /* where":                        1,
+	} {
+		if got := filterByRule(a.Analyze(sql), "update-without-where"); got != want {
+			t.Errorf("update-without-where reported %d times on %q, want %d", got, sql, want)
+		}
+	}
+}
+
 // A Postgres "#" is an operator, so what follows it is still SQL.
 func TestAnalyzeKeepsPostgresHashOperator(t *testing.T) {
 	q := "UPDATE t SET a = b #> '{x}' WHERE id = 1"
