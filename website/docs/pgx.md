@@ -46,13 +46,17 @@ conn, err := pgx.ConnectConfig(ctx, cfg)
 
 pgx 5.14 added constructors that take a connection string and options instead
 of a config, so `Apply` and `ApplyPool` have nothing to install on. Pass the
-tracer in the options:
+tracer in the options. For a single connection:
 
 ```go
 tracer := pgxguard.NewTracer(middleware.WithSlowQueryThreshold(50*time.Millisecond))
-
 conn, err := pgx.Connect2(ctx, dsn, pgx.ConnectOptions2{Tracer: tracer})
+```
 
+For a pool:
+
+```go
+tracer := pgxguard.NewTracer(middleware.WithSlowQueryThreshold(50*time.Millisecond))
 pool, err := pgxpool.New2(ctx, dsn, pgxpool.Options{
     Connection: pgx.ConnectOptions2{Tracer: tracer},
 })

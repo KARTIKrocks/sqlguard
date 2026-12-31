@@ -125,9 +125,9 @@ placeholder identifier, so the SQL keeps enough structure for the rules:
 If the target is not a loadable module (no `go.mod`, or a build failure),
 the scanner falls back to a plain `go/parser` walk that still resolves
 inline literals, so a broken tree is reported rather than silently skipped.
-Without types it guesses the argument: the first one if it is a literal,
-otherwise a later one that is. `Batch.Queue` is not scanned there, since its
-receiver type is unknown.
+Without types it guesses the argument: the first one if the file shows it is
+a string, otherwise a later one that is a literal. `Batch.Queue` is not
+scanned there, since its receiver type is unknown.
 
 ## Suppressing a finding
 

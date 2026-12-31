@@ -472,9 +472,13 @@ func queryArgExpr(info *types.Info, call *ast.CallExpr) ast.Expr {
 }
 
 // guessQueryArg picks the SQL argument when neither the first one nor the
-// method has a known type. A first argument that resolves to text is the SQL;
-// otherwise it may be a context, so a later one that does resolve is preferred.
+// method has a known type. A first argument that is evidently a string is the
+// SQL, resolvable or not; otherwise it may be a context, so a later one that
+// does resolve is preferred.
 func guessQueryArg(info *types.Info, name string, args []ast.Expr) int {
+	if declaredString(info, args[0]) {
+		return 0
+	}
 	candidates := []int{0, 1}
 	if name == "Prepare" {
 		candidates = []int{0, 2, 1}
@@ -485,6 +489,56 @@ func guessQueryArg(info *types.Info, name string, args []ast.Expr) int {
 		}
 	}
 	return 0
+}
+
+// declaredString reports whether the file's own syntax shows e to be a string:
+// a string expression, or an identifier declared as or initialized with one.
+func declaredString(info *types.Info, e ast.Expr) bool {
+	e = ast.Unparen(e)
+	id, ok := e.(*ast.Ident)
+	if !ok || id.Obj == nil {
+		return isStringSyntax(info, e)
+	}
+	switch decl := id.Obj.Decl.(type) {
+	case *ast.Field:
+		return isStringTypeName(decl.Type)
+	case *ast.ValueSpec:
+		if decl.Type != nil {
+			return isStringTypeName(decl.Type)
+		}
+		for i, name := range decl.Names {
+			if name.Name == id.Name && i < len(decl.Values) {
+				return isStringSyntax(info, decl.Values[i])
+			}
+		}
+	case *ast.AssignStmt:
+		for i, lhs := range decl.Lhs {
+			if name, ok := lhs.(*ast.Ident); ok && name.Name == id.Name && i < len(decl.Rhs) {
+				return isStringSyntax(info, decl.Rhs[i])
+			}
+		}
+	}
+	return false
+}
+
+func isStringTypeName(e ast.Expr) bool {
+	id, ok := e.(*ast.Ident)
+	return ok && id.Name == "string"
+}
+
+// isStringSyntax reports whether e is a string literal, a concatenation with
+// one, or a fmt.Sprintf call.
+func isStringSyntax(info *types.Info, e ast.Expr) bool {
+	switch e := ast.Unparen(e).(type) {
+	case *ast.BasicLit:
+		return e.Kind == token.STRING
+	case *ast.BinaryExpr:
+		return e.Op == token.ADD && (isStringSyntax(info, e.X) || isStringSyntax(info, e.Y))
+	case *ast.CallExpr:
+		_, ok := sprintfFormatArg(info, e)
+		return ok
+	}
+	return false
 }
 
 // preparesByName reports whether a context-first Prepare call has pgx's

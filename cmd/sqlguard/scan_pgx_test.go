@@ -268,8 +268,7 @@ func f(ctx context.Context, db *sql.DB, r repo, dyn string) {
 	})
 	t.Run("AST fallback", func(t *testing.T) {
 		dir := t.TempDir()
-		// Without types an unresolvable first argument may be a context.
-		createTestFile(t, dir, "q.go", strings.Replace(src, `db.Query(dyn, "DELETE FROM bind_value")`, "", 1))
+		createTestFile(t, dir, "q.go", src)
 		assertFindings(t, scanFindings(t, dir), want)
 	})
 }
@@ -308,6 +307,49 @@ func f(ctx context.Context, r *http.Request, tx pgx.Tx, b *pgx.Batch, table, dyn
 		"delete-without-where DELETE FROM d",
 		"delete-without-where DELETE FROM sqlguard",
 		"delete-without-where DELETE FROM sqlguard",
+	})
+}
+
+// A first argument the file itself shows to be a string is an unresolvable
+// query, not a context, so the bind value after it must not be analyzed.
+func TestScan_WithoutTypesKeepsStringFirstArgument(t *testing.T) {
+	dir := t.TempDir()
+	createTestFile(t, dir, "q.go", `package example
+
+import (
+	"context"
+	"fmt"
+)
+
+var pkgVar string
+
+func f(ctx context.Context, db DB, param, table string) {
+	var typed string
+	var inferred = "SELECT 1"
+	short := "SELECT 1"
+	joined := "SELECT " + table
+	n, formatted := 1, fmt.Sprintf("SELECT %s", table)
+	db.Query(pkgVar, "DELETE FROM bind_value", n)
+	db.Query(param, "DELETE FROM bind_value")
+	db.Query(typed, "DELETE FROM bind_value")
+	db.Query(inferred, "DELETE FROM bind_value")
+	db.Query(short, "DELETE FROM bind_value")
+	db.Query(joined, "DELETE FROM bind_value")
+	db.Query(formatted, "DELETE FROM bind_value")
+	db.Query("SELECT "+table, "DELETE FROM bind_value")
+	db.Query((param), "DELETE FROM bind_value")
+
+	derived, cancel := context.WithCancel(ctx)
+	defer cancel()
+	var declared context.Context
+	db.Query(derived, "DELETE FROM a")
+	db.Query(declared, "DELETE FROM b")
+}
+`)
+
+	assertFindings(t, scanFindings(t, dir), []string{
+		"delete-without-where DELETE FROM a",
+		"delete-without-where DELETE FROM b",
 	})
 }
 
