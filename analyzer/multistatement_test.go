@@ -43,6 +43,8 @@ var stackedByReading = []struct {
 		[]string{"mysql", "mysql-dollar", "mysql-ansi", "mysql-ansi-dollar", "mysql-nobackslash", "mysql-nobackslash-dollar", "sqlite"}},
 	{"SQLite comment ending at a tight double dash", "SELECT /* /* */ a, --isn't\n'x'; DROP TABLE t",
 		[]string{"sqlite"}},
+	{"quote in a SQLite bracketed name", "SELECT 1 AS [it's]; DROP TABLE t",
+		[]string{"sqlite"}},
 	{"line comment ended by a carriage return", "SELECT 1 -- c\r; DROP TABLE t",
 		[]string{"postgres", "postgres-nonstandard"}},
 	{"quote in a dollar body", `SELECT $$'$$; DROP TABLE t`,

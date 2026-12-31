@@ -50,14 +50,15 @@ itself be inside the string, so a user-supplied value of
 every quoted run and dollar-quoted body whole. Where a comment starts depends on
 where each literal ends, which dialects disagree about (backslash escapes, and
 whether `$$` opens a string), so it runs every reading and honors a directive
-only where all of them put it in a comment. Comment markers vary too (`#` is XOR in
-Postgres; MySQL's `--` needs trailing whitespace), so a directive in a comment is
-still dropped if any combination of those markers puts it inside a literal. That is the opposite side from
-`Redact`'s union, and deliberately: a spurious suppression hides findings,
-while a missed one merely reports a finding.
+only where at least one puts it in a comment and none puts it in quotes.
+Comment markers vary too (`#` is XOR in Postgres; MySQL's `--` needs trailing
+whitespace), so a reading that sees no comment there does not veto it; only one
+that sees quotes does. That is deliberately strict: a spurious suppression
+hides findings, while a missed one merely reports a finding.
 
 Flag a change that matches the directive against raw SQL again, drops a
-reading, turns the intersection into a union, or reads `//` as a SQL comment.
+reading, honors a directive that some reading puts in quotes, requires every
+reading to see a comment, or reads `//` as a SQL comment.
 `ParseIgnoreComment` may use the marker-less token regex because go/ast has
 already reduced its input to comment text. `TestParseIgnoreDirective` holds the
 literal and dialect-ambiguous cases.

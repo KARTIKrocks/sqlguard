@@ -113,6 +113,7 @@ func markReadings(s string, marks []byte, d Dialect) {
 	// Most queries read the same everywhere; scan them once.
 	var buf [24]serverReading
 	seen := buf[:0]
+	executable := len(s)
 	for _, r := range serverReadings {
 		if !r.serves(d) {
 			continue
@@ -122,46 +123,65 @@ func markReadings(s string, marks []byte, d Dialect) {
 			continue
 		}
 		seen = append(seen, r)
+		if f.executable {
+			executable = min(executable, r.firstExecutable(s))
+		}
 		for _, c := range comments {
 			if c == commentPlain || r.mysql {
 				r.mark(s, marks, d, c)
 			}
 		}
 	}
-	if i := mixedExecutables(s, f); i >= 0 {
-		setMarks(marks[i:], markLiteral)
+	if mixedExecutables(s[executable:]) {
+		setMarks(marks[executable:], markLiteral)
 	}
 }
 
-// mixedExecutables returns where the first executable comment starts if s has
-// several and one holds a quote or a comment marker, or -1. A server can skip
-// one and run the next, and mark reads them all alike, so what follows is
-// uncertain.
-func mixedExecutables(s string, f features) int {
-	if !f.executable {
-		return -1
-	}
-	first, count, risky := -1, 0, false
-	for i := range len(s) {
-		if !isExecutableComment(s, i) {
+// firstExecutable returns where the first executable comment starts under r,
+// or len(s). A marker inside a string or a plain comment is not one.
+func (r serverReading) firstExecutable(s string) int {
+	for i := 0; r.mysql && i < len(s); {
+		if isExecutableComment(s, i) {
+			return i
+		}
+		if j := r.skipBlank(s, i); j > i {
+			i = j
 			continue
 		}
-		if count++; first < 0 {
-			first = i
+		i = r.skipToken(s, i)
+	}
+	return len(s)
+}
+
+// mixedExecutables reports whether s, which starts with an executable comment,
+// can hold several, one with a quote or a comment marker in it. A server can
+// skip one and run the next, and mark reads them all alike, so s is uncertain.
+func mixedExecutables(s string) bool {
+	count, risky, inBody := 0, false, false
+	for i := 0; i < len(s) && (count < 2 || !risky); i++ {
+		rest := s[i:]
+		switch {
+		case isExecutableComment(s, i):
+			risky = risky || inBody
+			inBody = true
+			count++
+			i++ // past "/*"
+		case !inBody:
+		case strings.HasPrefix(rest, "*/"):
+			inBody = false
+			i++
+		default:
+			risky = risky || strings.IndexByte("'\"`#$\\", s[i]) >= 0 ||
+				strings.HasPrefix(rest, "--") || strings.HasPrefix(rest, "/*")
 		}
-		body, _, _ := strings.Cut(s[i+2:], "*/")
-		risky = risky || strings.ContainsAny(body, "'\"`#$\\") ||
-			strings.Contains(body, "--") || strings.Contains(body, "/*")
 	}
-	if count < 2 || !risky {
-		return -1
-	}
-	return first
+	return count >= 2 && risky
 }
 
 // features are the constructs in a query that readings can disagree about.
 type features struct {
 	backslash  bool
+	bracket    bool // a "[", which opens a name in SQLite
 	dollar     bool // opens a dollar-quoted string
 	markers    bool // a comment marker or a backtick
 	executable bool // a /*! or /*M! comment
@@ -173,6 +193,8 @@ func featuresOf(s string) features {
 		switch s[i] {
 		case '$':
 			f.dollar = f.dollar || dollarTagEnd(s, i) > 0
+		case '[':
+			f.bracket = true
 		case '#', '`':
 			f.markers = true
 		case '-':
@@ -195,7 +217,7 @@ func (f features) simplify(r serverReading) serverReading {
 	}
 	// Only a backslash makes an E string differ from a plain one.
 	r.mysql = r.mysql && (f.markers || f.backslash)
-	r.sqlite = r.sqlite && (f.markers || f.backslash)
+	r.sqlite = r.sqlite && (f.markers || f.backslash || f.bracket)
 	return r
 }
 
@@ -262,13 +284,34 @@ func (r serverReading) markToken(s string, marks []byte, i int, d Dialect) int {
 			m = markName
 		}
 		setMarks(marks[i:j], m)
+	case c == '[' && r.sqlite:
+		m := markLiteral // unterminated
+		if s[j-1] == ']' {
+			m = markName
+		}
+		setMarks(marks[i:j], m)
 	case j > i+1 && s[i+1] == '\'': // an E string
 		setMarks(marks[i:i+1], markPlain)
-		setMarks(marks[i+1:j], markLiteral)
+		r.markEString(s[:j], marks, i+1)
 	default:
 		setMarks(marks[i:j], markPlain)
 	}
 	return j
+}
+
+// markEString marks the parts of the E string from its quote at s[i] to the
+// end of s, and the comments between them.
+func (r serverReading) markEString(s string, marks []byte, i int) {
+	for i < len(s) {
+		j, m := r.skipBlank(s, i), markComment
+		if s[i] == '\'' {
+			j, m = scanQuotedRun(s, i, true), markLiteral
+		}
+		if !isSQLSpace(s[i]) {
+			setMarks(marks[i:j], m)
+		}
+		i = j
+	}
 }
 
 // isComment reports whether a byte with marks m is in a comment. One that some

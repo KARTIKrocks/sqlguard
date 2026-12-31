@@ -1,6 +1,10 @@
 package analyzer
 
-import "testing"
+import (
+	"strings"
+	"testing"
+	"time"
+)
 
 func TestRedact(t *testing.T) {
 	cases := []struct {
@@ -172,6 +176,10 @@ func TestRedactNoLeakAcrossDialectAmbiguity(t *testing.T) {
 		{"sqlite comments",
 			"SELECT /* /api/* */ a, --isn't\n'topsecret'",
 			[]string{"topsecret"}},
+		{"sqlite bracketed name",
+			"SELECT 1 AS [it's], 'topsecret'", []string{"topsecret"}},
+		{"sqlite bracketed name never closed",
+			"SELECT [it's, 'topsecret'", []string{"topsecret"}},
 		// A server that rejects the query still leaves it to be reported.
 		{"dollar body no server closes",
 			`SELECT $$it's topsecret`,
@@ -364,4 +372,24 @@ func contains(s, sub string) bool {
 		}
 	}
 	return false
+}
+
+// Only a comment some server can run is uncertain, not its marker in a value.
+func TestRedactExecutableMarkerInAValue(t *testing.T) {
+	q := "SELECT * FROM orders WHERE a = '/*! x' AND b = '/*! it''s' LIMIT 1"
+	for _, d := range []Dialect{DialectUnknown, DialectPostgres, DialectMySQL} {
+		if got, want := redact(q, d), "SELECT * FROM orders WHERE a = ? AND b = ? LIMIT ?"; got != want {
+			t.Errorf("%s: redact(%q) = %q, want %q", d, q, got, want)
+		}
+	}
+}
+
+// A quadratic scan takes over ten seconds here, a linear one milliseconds.
+func TestRedactManyExecutableCommentsIsLinear(t *testing.T) {
+	q := strings.Repeat("/*!", 300_000)
+	start := time.Now()
+	redact(q, DialectMySQL)
+	if took := time.Since(start); took > 3*time.Second {
+		t.Errorf("redact took %v on %d bytes", took, len(q))
+	}
 }

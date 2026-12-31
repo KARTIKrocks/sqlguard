@@ -46,7 +46,7 @@ type serverReading struct {
 	// that do not nest, and executable comments.
 	mysql bool
 	// sqlite selects SQLite's rules, which are Postgres' without E strings,
-	// nested comments or a carriage return ending a line, plus backtick names.
+	// nested comments or a carriage return ending a line, plus `name` and [name].
 	// It has no Dialect of its own.
 	sqlite bool
 	// dollar reads $tag$...$tag$ as a string. MySQL gained it in 8.0.
@@ -254,6 +254,11 @@ func (r serverReading) skipToken(s string, i int) int {
 		return scanQuotedRun(s, i, r.escapeDouble)
 	case c == '`' && !r.postgres():
 		return scanQuotedRun(s, i, false)
+	case c == '[' && r.sqlite: // no escapes; unclosed, it runs to the end
+		if j := strings.IndexByte(s[i:], ']'); j >= 0 {
+			return i + j + 1
+		}
+		return len(s)
 	case c == '$' && r.dollar:
 		if j, _, ok := scanDollarQuoted(s, i); ok {
 			return j
