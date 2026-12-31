@@ -44,8 +44,8 @@ follow a comment marker, and that marker could itself be inside the string.
 Databases disagree about where some literals end, and where comments
 start: whether `\'` escapes a quote, whether `$$` opens a string, whether
 `#` is a comment (it is XOR in PostgreSQL), and whether `--` needs a space
-after it (it does in MySQL). When the answer decides whether a
-directive is in a comment, sqlguard does not suppress. The cost is at most a
+after it (it does in MySQL). If any server
+could read the directive as part of a value, sqlguard does not suppress. The cost is at most a
 finding a genuine but ambiguous directive failed to silence; the alternative
 would let text inside a value switch rules off. `//` is not a SQL comment,
 so `// sqlguard:ignore` inside SQL text is not honored either.

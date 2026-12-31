@@ -11,147 +11,42 @@ import (
 var ignoreTokenRe = regexp.MustCompile(`(?i)sqlguard:ignore(?::\s*([a-z0-9_,\s-]+))?`)
 
 // parseIgnoreDirective finds `sqlguard:ignore` directives in the comments of
-// raw SQL. Text inside a value must never switch a rule off (#66), and
-// dialects disagree about where literals and comments start, so a directive
-// counts only if every reading agrees it is not inside a literal.
+// raw SQL. Text inside a value must never switch a rule off (#66), and servers
+// disagree about where literals and comments start, so a directive counts only
+// if some reading puts it in a comment and none puts it inside quotes.
 func parseIgnoreDirective(sql string) (ignoreAll bool, ignored map[string]bool) {
 	if !containsFold(sql, "sqlguard:ignore") {
 		return false, nil
 	}
-	first := true
-	for _, backslash := range []bool{false, true} {
-		if backslash && strings.IndexByte(sql, '\\') < 0 {
-			continue
+	marks := markSQL(sql, DialectUnknown)
+	for i := 0; i < len(sql); {
+		j := i
+		for j < len(sql) && isCommentOnly(marks[j]) {
+			j++
 		}
-		for _, dollar := range []bool{true, false} {
-			if !dollar && strings.IndexByte(sql, '$') < 0 {
-				continue
-			}
-			all, rules := commentDirective(sql, backslash, dollar)
-			if first {
-				ignoreAll, ignored, first = all, rules, false
-				continue
-			}
-			ignoreAll, ignored = intersectDirectives(ignoreAll, ignored, all, rules)
-		}
-	}
-	return ignoreAll, ignored
-}
-
-// commentDirective collects the directives in sql's comments under one
-// literal reading. Comments are found with every marker any dialect accepts;
-// a directive is dropped if any combination of the dialect-dependent markers
-// (# is XOR in Postgres; MySQL's -- needs trailing whitespace) puts it inside
-// a literal.
-func commentDirective(sql string, backslash, dollar bool) (all bool, rules map[string]bool) {
-	comments, _ := lexSQL(sql, backslash, dollar, true, true)
-	literals := make([][]span, 0, 4)
-	for _, hash := range []bool{true, false} {
-		for _, looseDash := range []bool{true, false} {
-			_, lits := lexSQL(sql, backslash, dollar, hash, looseDash)
-			literals = append(literals, lits)
-		}
-	}
-	for _, c := range comments {
-		for _, m := range ignoreTokenRe.FindAllStringSubmatchIndex(sql[c.lo:c.hi], -1) {
-			if inAnySpans(literals, c.lo+m[0]) {
-				continue
-			}
-			list := ""
-			if m[2] >= 0 {
-				list = strings.TrimSpace(sql[c.lo+m[2] : c.lo+m[3]])
-			}
+		for _, m := range ignoreTokenRe.FindAllStringSubmatch(sql[i:j], -1) {
+			list := strings.TrimSpace(m[1])
 			if list == "" {
 				return true, nil
 			}
-			if rules == nil {
-				rules = make(map[string]bool)
+			if ignored == nil {
+				ignored = make(map[string]bool)
 			}
 			for name := range strings.SplitSeq(list, ",") {
 				if name = strings.TrimSpace(name); name != "" {
-					rules[name] = true
+					ignored[name] = true
 				}
 			}
 		}
+		i = j + 1
 	}
-	return false, rules
+	return false, ignored
 }
 
-// lexSQL returns the comment and literal spans of sql under one reading. hash
-// makes # a comment; looseDash makes -- one without trailing whitespace.
-func lexSQL(sql string, backslash, dollar, hash, looseDash bool) (comments, literals []span) {
-	for i := 0; i < len(sql); {
-		c := sql[i]
-		switch {
-		case c == '\'' || c == '"' || c == '`':
-			j := scanQuotedRun(sql, i, backslash && c != '`')
-			literals = append(literals, span{i, j})
-			i = j
-		case c == '$' && dollar:
-			j, _, ok := scanDollarQuoted(sql, i)
-			if !ok {
-				i++
-				continue
-			}
-			literals = append(literals, span{i, j})
-			i = j
-		case isLineComment(sql, i, hash, looseDash):
-			j := skipLineComment(sql, i)
-			comments = append(comments, span{i, j})
-			i = j
-		case c == '/' && i+1 < len(sql) && sql[i+1] == '*':
-			j := min(skipBlockComment(sql, i), len(sql))
-			comments = append(comments, span{i, j})
-			i = j
-		default:
-			i++
-		}
-	}
-	return comments, literals
-}
-
-// isLineComment reports whether a -- or # comment starts at sql[i].
-func isLineComment(sql string, i int, hash, looseDash bool) bool {
-	if sql[i] == '#' {
-		return hash
-	}
-	if sql[i] != '-' || i+1 >= len(sql) || sql[i+1] != '-' {
-		return false
-	}
-	return looseDash || i+2 >= len(sql) || sql[i+2] <= ' '
-}
-
-func inAnySpans(readings [][]span, pos int) bool {
-	for _, spans := range readings {
-		for _, s := range spans {
-			if pos >= s.lo && pos < s.hi {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-// intersectDirectives keeps what both readings suppress.
-func intersectDirectives(aAll bool, a map[string]bool, bAll bool, b map[string]bool) (bool, map[string]bool) {
-	switch {
-	case aAll && bAll:
-		return true, nil
-	case aAll:
-		return false, b
-	case bAll:
-		return false, a
-	}
-	var out map[string]bool
-	for name := range a {
-		if b[name] {
-			if out == nil {
-				out = make(map[string]bool)
-			}
-			out[name] = true
-		}
-	}
-	return false, out
+// isCommentOnly reports whether a byte with marks m is in a comment under some
+// reading and in quotes under none.
+func isCommentOnly(m byte) bool {
+	return m&(markComment|markHashComment) != 0 && m&(markLiteral|markName) == 0
 }
 
 // ParseIgnoreComment parses the text of a single comment for a

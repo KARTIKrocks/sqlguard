@@ -30,10 +30,7 @@ func isMultiStatement(sql string, d Dialect) bool {
 		return false
 	}
 	for _, r := range serverReadings {
-		if d != DialectUnknown && r.mysql != (d == DialectMySQL) {
-			continue
-		}
-		if r.separates(sql) {
+		if r.serves(d) && r.separates(sql) {
 			return true
 		}
 	}
@@ -66,6 +63,11 @@ var serverReadings = []serverReading{
 	// sql_mode NO_BACKSLASH_ESCAPES
 	{name: "mysql-nobackslash", mysql: true},
 	{name: "mysql-nobackslash-dollar", mysql: true, dollar: true},
+}
+
+// serves reports whether a server of dialect d can read a query as r does.
+func (r serverReading) serves(d Dialect) bool {
+	return d == DialectUnknown || r.mysql == (d == DialectMySQL)
 }
 
 // separates reports whether, under r, s holds a ";" followed by more SQL.

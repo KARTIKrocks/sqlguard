@@ -81,8 +81,8 @@ bugs, so treat a "simplification" here with suspicion:
    default escape on MySQL and in Postgres `E'…'` — closed at the wrong quote,
    desynchronising the lexer so it emitted the *following* literal verbatim:
    `E'it\'s' AND token = 'sk-live-abcdef'` redacted to
-   `E?s?sk-live-abcdef?`. `Redact` now scans both backslash readings and
-   redacts the **union**; over-redaction is a readability cost, under-redaction
+   `E?s?sk-live-abcdef?`. `Redact` now redacts a byte that is a literal under
+   **any** server reading (`markSQL`); over-redaction is a readability cost, under-redaction
    is a leak.
 
 2. **`stripComments` and the literal blanker disagreed about dollar quotes.**
@@ -112,6 +112,13 @@ bugs, so treat a "simplification" here with suspicion:
    connected dialect still runs, and so does `charsetDependent`: in GBK a
    backslash can be the second half of a character, on Postgres as well as
    MySQL, and in latin1 MySQL reads the byte `0xA0` as a space.
+
+6. **Varying one rule for the whole query is not a reading.** `Redact` and
+   `parseIgnoreDirective` used to try backslash escapes on everywhere, then
+   off everywhere. Postgres uses both at once in
+   `E'\'' … 'x\' … 'topsecret'`, so neither matched and the last value leaked.
+   Neither knew `#` or nested comments, so an apostrophe in one did the same.
+   All three functions now share `serverReadings`.
 
 Note that `IsMultiStatement` lives in `analyzer/` but is `explain`'s
 stacked-statement guard, and the MySQL `--allow-dml` path runs read-write

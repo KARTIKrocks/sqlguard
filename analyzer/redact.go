@@ -18,7 +18,7 @@ import (
 //
 // It is a zero-dependency lexical pass, not a full parser, and never errors.
 // Where a dialect ambiguity makes the end of a literal uncertain it
-// over-redacts rather than risk a leak; see redactSpans.
+// over-redacts rather than risk a leak; see markSQL.
 //
 // The dialect is unknown here, so a double-quoted run, which MySQL's default
 // sql_mode reads as a string, is kept only when it is shaped like an
@@ -32,45 +32,43 @@ func Redact(sql string) string { return redact(sql, DialectUnknown) }
 // redact is Redact for a known dialect. Under MySQL every double-quoted run is
 // a literal (ANSI_QUOTES only over-redacts), and under Postgres every one is
 // an identifier.
+//
+// A byte that is in a literal under any reading of the query is redacted (see
+// markSQL). Each comment becomes a space.
 func redact(sql string, d Dialect) string {
-	s := stripComments(sql)
-	redact, keep := redactSpans(s, d)
+	marks := markSQL(sql, d)
+	comment := markComment
+	if d == DialectMySQL {
+		// With the dialect unknown a "#" can be an operator, so what follows
+		// it is kept, less its literals.
+		comment |= markHashComment
+	}
 
 	var b strings.Builder
-	b.Grow(len(s))
-
+	b.Grow(len(sql))
 	var prev byte // last byte written to output, 0 at start
-	ri, ki := 0, 0
-	for i := 0; i < len(s); {
-		for ri < len(redact) && redact[ri].hi <= i {
-			ri++
+	for i := 0; i < len(sql); {
+		m := marks[i]
+		c := sql[i]
+		next := i + 1
+		switch {
+		case m&markLiteral != 0: // one placeholder for the whole literal
+			c = '?'
+			for next < len(sql) && marks[next]&markLiteral != 0 {
+				next++
+			}
+		case m&comment != 0:
+			c = ' '
+			for next < len(sql) && marks[next]&comment != 0 && marks[next]&markLiteral == 0 {
+				next++
+			}
+		case m&markName == 0 && isDigit(c) && !suppressesNumber(prev):
+			c = '?'
+			next = scanNumber(sql, i)
 		}
-		for ki < len(keep) && keep[ki].hi <= i {
-			ki++
-		}
-
-		// One placeholder for the whole literal, quotes included.
-		if ri < len(redact) && i >= redact[ri].lo {
-			b.WriteByte('?')
-			prev = '?'
-			i = redact[ri].hi
-			continue
-		}
-
-		// Digits in a quoted identifier ("2024_events") are part of a name.
-		inIdent := ki < len(keep) && i >= keep[ki].lo
-
-		c := s[i]
-		if !inIdent && isDigit(c) && !suppressesNumber(prev) {
-			i = scanNumber(s, i)
-			b.WriteByte('?')
-			prev = '?'
-			continue
-		}
-
 		b.WriteByte(c)
 		prev = c
-		i++
+		i = next
 	}
 	return b.String()
 }
@@ -102,78 +100,7 @@ func foldRedacted(redacted string) string {
 	return strings.TrimRight(r, "; ")
 }
 
-// ---- literal spans ----
-
-// span is a half-open byte range [lo, hi).
-type span struct{ lo, hi int }
-
-// redactSpans locates the quoted runs in s (which must already be
-// comment-free) and returns the ranges to replace with a placeholder and the
-// ranges to copy through verbatim.
-//
-// Dialects disagree about whether a backslash escapes a quote: MySQL's
-// default sql_mode and Postgres' E'…' strings say yes, Postgres with
-// standard_conforming_strings says the backslash is an ordinary byte that
-// ends nothing. The two readings disagree about where a literal ends, and
-// scanning under the wrong one desynchronises the lexer — it closes a literal
-// early (or late) and then emits the *next* literal's contents as if they
-// were query structure. Neither reading dominates the other, so both are
-// scanned and their literal ranges unioned: a byte that lies inside a literal
-// under either reading is redacted. Ordinary SQL contains no backslash-quote
-// sequence, so the two readings agree and the union is exact; only genuinely
-// ambiguous input pays with over-redaction.
-func redactSpans(s string, d Dialect) (redact, keep []span) {
-	loose, keepLoose := literalSpans(s, false, d)
-	// The readings can only diverge at a backslash inside a quoted run, so
-	// without one the second pass is provably identical and is skipped —
-	// Redact runs per query execution on the N+1 tracker's path.
-	if strings.IndexByte(s, '\\') < 0 {
-		return loose, keepLoose
-	}
-	strict, _ := literalSpans(s, true, d)
-	return unionSpans(loose, strict), keepLoose
-}
-
-// literalSpans classifies the quoted runs in comment-free s. redact holds
-// single-quoted string literals and Postgres dollar-quoted strings, quotes
-// included; keep holds quoted identifiers, which are structure rather than
-// data. A double-quoted run goes to one or the other by doubleQuotedIsIdent.
-// backslashEscapes selects the dialect reading described on redactSpans; it
-// never applies inside backticks, which are identifiers in every dialect that
-// has them.
-func literalSpans(s string, backslashEscapes bool, d Dialect) (redact, keep []span) {
-	for i := 0; i < len(s); {
-		switch c := s[i]; c {
-		case '\'':
-			j := scanQuotedRun(s, i, backslashEscapes)
-			redact = append(redact, span{i, j})
-			i = j
-		case '"':
-			// A Postgres "..." is a name, which has no backslash escapes.
-			j, closed := scanQuotedRunClosed(s, i, backslashEscapes && d != DialectPostgres)
-			if closed && doubleQuotedIsIdent(s[i+1:j-1], d) {
-				keep = append(keep, span{i, j})
-			} else {
-				redact = append(redact, span{i, j})
-			}
-			i = j
-		case '`':
-			j := scanQuotedRun(s, i, false)
-			keep = append(keep, span{i, j})
-			i = j
-		case '$':
-			if j, _, ok := scanDollarQuoted(s, i); ok {
-				redact = append(redact, span{i, j})
-				i = j
-				continue
-			}
-			i++
-		default:
-			i++
-		}
-	}
-	return redact, keep
-}
+// ---- quoted runs ----
 
 // doubleQuotedIsIdent reports whether a terminated double-quoted run with
 // this body is an identifier rather than a string: always under Postgres,
@@ -247,54 +174,35 @@ func scanQuotedRunClosed(s string, i int, backslashEscapes bool) (int, bool) {
 // input rather than being rejected: on a truncated or malformed query the
 // remainder is literal body, and leaving it unredacted would leak it.
 func scanDollarQuoted(s string, i int) (end, tagLen int, ok bool) {
-	if i > 0 && isIdentByte(s[i-1]) { // "$" continues an identifier
+	j := dollarTagEnd(s, i)
+	if j == 0 {
 		return 0, 0, false
+	}
+	tag := s[i:j] // "$" + tag + "$"
+	k := strings.Index(s[j:], tag)
+	if k < 0 {
+		return len(s), len(tag), true // unterminated: body runs to the end
+	}
+	return j + k + len(tag), len(tag), true
+}
+
+// dollarTagEnd returns the index past the dollar-quote delimiter at s[i], or 0
+// if s[i] opens none.
+func dollarTagEnd(s string, i int) int {
+	if i > 0 && isIdentByte(s[i-1]) { // "$" continues an identifier
+		return 0
 	}
 	j := i + 1
 	for j < len(s) && isIdentByte(s[j]) {
 		if j == i+1 && isDigit(s[j]) {
-			return 0, 0, false // $1 — a bind placeholder, not a tag
+			return 0 // $1 — a bind placeholder, not a tag
 		}
 		j++
 	}
 	if j >= len(s) || s[j] != '$' {
-		return 0, 0, false
+		return 0
 	}
-	tag := s[i : j+1] // "$" + tag + "$"
-	k := strings.Index(s[j+1:], tag)
-	if k < 0 {
-		return len(s), len(tag), true // unterminated: body runs to the end
-	}
-	return j + 1 + k + len(tag), len(tag), true
-}
-
-// unionSpans merges two ascending, internally non-overlapping span lists into
-// the ascending list of their union.
-func unionSpans(a, b []span) []span {
-	switch {
-	case len(a) == 0:
-		return b
-	case len(b) == 0:
-		return a
-	}
-	merged := make([]span, 0, len(a)+len(b))
-	i, j := 0, 0
-	for i < len(a) || j < len(b) {
-		var next span
-		if j >= len(b) || (i < len(a) && a[i].lo <= b[j].lo) {
-			next, i = a[i], i+1
-		} else {
-			next, j = b[j], j+1
-		}
-		if n := len(merged); n > 0 && next.lo <= merged[n-1].hi {
-			if next.hi > merged[n-1].hi {
-				merged[n-1].hi = next.hi
-			}
-			continue
-		}
-		merged = append(merged, next)
-	}
-	return merged
+	return j + 1
 }
 
 // ---- token helpers ----

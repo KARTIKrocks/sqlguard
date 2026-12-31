@@ -109,10 +109,8 @@ func TestRedactNoLeakAcrossDialectAmbiguity(t *testing.T) {
 		{"quote inside dollar-quoted body",
 			`SELECT $$it's 'nested'$$, email FROM u WHERE e = 'a@b.c'`,
 			[]string{"nested", "a@b.c"}},
-		// A comment marker inside a dollar-quoted body is data. If
-		// stripComments treated it as a comment it would eat the closing
-		// $tag$ with it, stranding the body outside any literal span and
-		// copying it straight out — see stripComments in fallback.go.
+		// A comment marker inside a dollar-quoted body is data. Read as a
+		// comment it would eat the closing $tag$ and strand the body.
 		{"line-comment marker inside dollar-quoted body",
 			`SELECT * FROM t WHERE a = $$call 555-1234 -- ok$$ AND b = 1`,
 			[]string{"call", "555-1234"}},
@@ -140,6 +138,33 @@ func TestRedactNoLeakAcrossDialectAmbiguity(t *testing.T) {
 		{"unterminated tagged dollar-quoted body",
 			`SELECT * FROM u WHERE bio = $tag$dangling secret`,
 			[]string{"dangling secret"}},
+		// One query can mix strings that honor a backslash and ones that do not.
+		{"E string beside a trailing backslash",
+			`SELECT a FROM t WHERE a = E'\'' AND b = 'x\' AND c = 'topsecret'`,
+			[]string{"topsecret"}},
+		{"continued E string",
+			"SELECT E'a'\n'b\\'', 'x\\', 'topsecret'",
+			[]string{"topsecret"}},
+		// A quote in a comment opens nothing, wherever the comment ends.
+		{"apostrophe in a hash comment",
+			"SELECT a # it's a note\nFROM t WHERE c = 'topsecret'",
+			[]string{"topsecret"}},
+		{"apostrophe in a nested comment",
+			`SELECT a /* /* */ it's */ FROM t WHERE c = 'topsecret'`,
+			[]string{"topsecret"}},
+		{"apostrophe in a comment ended by a carriage return",
+			"SELECT a -- it's\r, 'topsecret'",
+			[]string{"topsecret"}},
+		{"comment end inside an executable comment's string",
+			`SELECT /*!50000 'a */ b', */ 'topsecret'`,
+			[]string{"topsecret"}},
+		{"quote after a MySQL double minus",
+			"SELECT 5--'1\ntopsecret'",
+			[]string{"topsecret"}},
+		{"dollar signs as a MySQL name",
+			`SELECT a AS $$, 'x$$', 'topsecret'`,
+			[]string{"topsecret"}},
+		{"unterminated backtick", "SELECT `a, 'topsecret'", []string{"topsecret"}},
 		{"hex payload",
 			`SELECT * FROM u WHERE x = 0x4142414241424142`,
 			[]string{"4142414241424142"}},
@@ -159,6 +184,26 @@ func TestRedactNoLeakAcrossDialectAmbiguity(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A known dialect reads its own comments and strings exactly, so the rest of
+// the query stays readable.
+func TestRedactFollowsTheDialect(t *testing.T) {
+	for _, c := range []struct {
+		dialect  Dialect
+		in, want string
+	}{
+		{DialectMySQL, "SELECT a # it's a note\nFROM t WHERE c = 'x'", "SELECT a FROM t WHERE c = ?"},
+		{DialectMySQL, "SELECT 5--1, 'x' FROM t", "SELECT ?--?, ? FROM t"},
+		{DialectPostgres, "SELECT a --it's a note\nFROM t WHERE c = 'x'", "SELECT a FROM t WHERE c = ?"},
+		{DialectPostgres, "SELECT a /* /* */ it's */ FROM t WHERE c = 'x'", "SELECT a FROM t WHERE c = ?"},
+		{DialectPostgres, "SELECT a #>> '{b,c}' FROM t WHERE d = 'x'", "SELECT a #>> ? FROM t WHERE d = ?"},
+		{DialectUnknown, "SELECT a #>> '{b,c}' FROM t WHERE d = 'x'", "SELECT a #>> ? FROM t WHERE d = ?"},
+	} {
+		if got := New().WithDialect(c.dialect).Fingerprint(c.in); got != c.want {
+			t.Errorf("%s: Fingerprint(%q)\n got: %q\nwant: %q", c.dialect, c.in, got, c.want)
+		}
 	}
 }
 

@@ -17,7 +17,7 @@ choice — see the repository's `SECURITY.md`.
 
 `analyzer.Redact` is a zero-dependency lexical pass over the SQL:
 
-- Comments (`--` and `/* */`) are stripped.
+- Comments (`--` and `/* */`, and `#` under MySQL) are stripped.
 - Every single-quoted string literal becomes `?`, honoring both `''` and
   `\'` escapes.
 - Every dollar-quoted string (`$$…$$`, `$tag$…$tag$`) becomes `?`. `$1` /
@@ -43,15 +43,18 @@ out: SELECT * FROM "users" WHERE email = ? AND age > ?
 
 ### When the dialect is ambiguous, it over-redacts
 
-Dialects disagree about whether a backslash escapes a quote. MySQL's default
+Servers disagree about whether a backslash escapes a quote. MySQL's default
 `sql_mode` and PostgreSQL's `E'…'` strings say yes; PostgreSQL with
-`standard_conforming_strings` says the backslash is an ordinary byte. The two
-readings disagree about _where a literal ends_, and picking the wrong one
-desynchronises the lexer — it closes a literal at the wrong quote and then
-emits the next literal's contents as if they were query structure.
+`standard_conforming_strings` says the backslash is an ordinary byte. They
+also disagree about comments: `#` starts one only in MySQL, and `/* */` nests
+only in PostgreSQL. All of these decide _where a literal ends_, and picking
+the wrong answer desynchronises the lexer — it closes a literal at the wrong
+quote and then emits the next literal's contents as if they were query
+structure.
 
-So `Redact` scans under both readings and redacts the union. A byte that is
-inside a literal under _either_ reading is replaced:
+So `Redact` reads the query each way a server of the
+[dialect](#the-dialect-hint) can, or of either dialect when it is unknown. A
+byte that is inside a literal under _any_ reading is replaced:
 
 ```text
 in:  SELECT * FROM t WHERE path = 'C:\' AND secret = 'hunter2'
@@ -60,8 +63,11 @@ out: SELECT * FROM t WHERE path = ?
 
 That output has lost the `AND secret =` structure, which is the deliberate
 trade: losing structure costs readability, and under-redacting leaks a value.
-SQL with no backslash in it is unambiguous, scans identically under both
-readings, and is unaffected.
+Ordinary SQL reads the same everywhere and is unaffected.
+
+_Changed in 0.6._ Before, only the backslash reading varied, and for the whole
+query at once. An apostrophe in a `#` or nested comment, or a query mixing
+`E'\''` with a string ending in a backslash, let the next value through.
 
 One consequence is worth knowing about, because it reaches past readability:
 an over-redacted query has a **different fingerprint** from the same query
@@ -107,7 +113,8 @@ over-redacts names there. That is the safe direction.
 _Added in 0.6._ The gaps above exist because the lexer does not know the
 dialect unless told. An analyzer carries one (`analyzer.Dialect`: unknown,
 `postgres` or `mysql`), resolved once when it is built. It decides the double
-quotes above; the backslash case is not dialect-aware yet.
+quotes above, and which comments and strings the query is read with. The
+backslash example above stays ambiguous, because a server setting decides it.
 
 You rarely set it yourself. In order, the first of these that names a
 dialect wins:
@@ -120,6 +127,9 @@ dialect wins:
    (always Postgres); `sqlxguard` and `entguard` from the driver name; and
    `gormguard` from the dialector. `bunguard` and `xormguard` cannot see the
    database when they are built, so pass `WithDialect` there.
+
+With the dialect unknown, the text of a `#` comment is kept, less its
+literals, because PostgreSQL uses `#` in operators such as `#>>`.
 
 A driver behind another wrapper, or SQLite, stays unknown, which keeps the
 dialect-agnostic behaviour described above.

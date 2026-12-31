@@ -73,13 +73,13 @@ reviews:
         library. Rules self-register via analyzer.Register in init(); a new rule
         should be a RuleSpec registration, not a hand-maintained list. Rules read
         the normalized Statement, never raw SQL.
-        The literal lexers scan under more than one dialect reading and neither
-        may be collapsed to a single pass. Redact always treats $tag$...$tag$ as
-        a literal and scans twice over the BACKSLASH question, redacting the
-        UNION — picking one reading desynchronises the lexer, which then emits
-        the FOLLOWING literal's contents as query structure. IsMultiStatement
-        has its own scanner (analyzer/multistatement.go) that reads the text once
-        per way a real server can (serverReadings) and refuses when ANY reading
+        Redact, IsMultiStatement and parseIgnoreDirective read SQL through one
+        list of server readings (serverReadings) and none may be collapsed to a
+        single reading. Redact redacts a byte that is in a literal under ANY
+        reading (markSQL, analyzer/marks.go) — picking one desynchronises the
+        lexer, which then emits the FOLLOWING literal's contents as query
+        structure. IsMultiStatement (analyzer/multistatement.go) reads the text
+        once per way a real server can and refuses when ANY reading
         finds a ';' with SQL after it, because each reading is blind to a payload
         another catches. A reading fixes every lexical rule together: backslash
         escapes, $$, backtick names, # and -- comments, comment nesting. A reading
@@ -98,16 +98,16 @@ reviews:
         Analyzer's own (config `dialect:`, then a single-dialect parser, which
         the dialect follows unless set explicitly), then WithDetectedDialect.
         A known dialect may only drop a hedge where it makes the answer
-        certain: never leave a literal byte the unknown scan would redact,
-        never miss a ';' a server of that dialect would act on
-        (Analyzer.IsMultiStatement drops only the other dialect's readings).
+        certain: never leave a byte a server of that dialect can read as a literal,
+        never miss a ';' it would act on (a known dialect drops only the other
+        dialect's readings).
         Under MySQL every "..." is redacted,
         under Postgres every one is kept (never a literal there), and with the
         dialect unknown only identifier-shaped ones are kept. The N+1 key must
         be the guard's Analyzer.Fingerprint, not the dialect-blind package
         Fingerprint, and explain fingerprints in its connected dialect.
         A Postgres "..." name never honours a backslash escape, in either
-        reading; FuzzRedact pins it and the MySQL narrowing direction.
+        reading; FuzzRedact checks that every reading of a dialect is honored.
         Server settings (ANSI_QUOTES, standard_conforming_strings=off) still
         vary quoting under a known dialect, so such a reading must be safe
         under them too or be opt-in.
@@ -115,13 +115,12 @@ reviews:
         parseIgnoreDirective lexes the SQL and matches the directive only in
         comment text, because a regex anchored on a comment marker also matched
         '-- sqlguard:ignore' inside a user-supplied string and switched every
-        rule off (#66). It runs every backslash/$$ literal reading and honors a
-        directive only where ALL agree it is in a comment — a spurious suppression hides
-        findings, a missed one only reports one. # (XOR in Postgres) and a
-        MySQL -- without trailing whitespace must not reach into a literal, but
-        a genuine # sqlguard:ignore comment still counts.
+        rule off (#66). It honors a directive only where some reading puts it in
+        a comment and NO reading puts it in quotes — a spurious suppression hides
+        findings, a missed one only reports one. A genuine # sqlguard:ignore
+        comment still counts, though # is XOR in Postgres.
         Flag a change that matches raw
-        SQL again, drops a reading, unions them, or treats // as a SQL comment.
+        SQL again, drops a reading, or treats // as a SQL comment.
 
     - path: "middleware/**"
       instructions: >-

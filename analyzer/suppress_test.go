@@ -44,6 +44,10 @@ func TestParseIgnoreDirective(t *testing.T) {
 		{"backslash-escaped quote", `SELECT * FROM t WHERE note = 'x\' -- sqlguard:ignore'`, false, nil},
 		{"dollar reading", "SELECT * FROM t WHERE a = $$'$$ -- sqlguard:ignore'", false, nil},
 
+		{"E string beside a trailing backslash", `SELECT * FROM t WHERE a = E'\'' AND b = 'x\' AND c = '-- sqlguard:ignore'`, false, nil},
+		{"nested comment holding a quote", `SELECT * FROM t /* /* */ ' */ WHERE c = '-- sqlguard:ignore'`, false, nil},
+		{"comment ended by a carriage return", "SELECT * FROM t -- it's\r WHERE c = '-- sqlguard:ignore'", false, nil},
+
 		// Markers only some dialects accept: a genuine comment still counts,
 		// but a marker that is an operator elsewhere cannot reach into a literal.
 		{"hash before a literal", "SELECT * FROM t WHERE flags # 4 = 0 AND note = 'sqlguard:ignore'", false, nil},
