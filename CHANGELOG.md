@@ -98,6 +98,8 @@ the same version in lockstep.
   PostgreSQL dialect it also reads nested block comments, and a `--` comment
   ended by a carriage return, as the server does; `pgparser` does the same for
   the latter.
+- **A `LIKE` inside a string is no longer reported.** `leading-wildcard` fired
+  on `WHERE note = 'x LIKE "%foo%"'`, which has no `LIKE` predicate.
 - **`sqlguard explain` asks for `--allow-dml` in more hidden cases on
   PostgreSQL.** A `DELETE` after a nested comment, a carriage return or an
   escaped quote (`E'\''`, or `'\''` under `standard_conforming_strings = off`)

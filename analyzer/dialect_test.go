@@ -152,6 +152,35 @@ func TestAnalyzeEStringIsOneValue(t *testing.T) {
 	}
 }
 
+// A LIKE inside a value or a quoted name is not a predicate.
+func TestAnalyzeIgnoresLikeInsideQuotes(t *testing.T) {
+	for sql, want := range map[string]int{
+		`SELECT E'a\' -- LIKE "%foo%"'`:                              0,
+		`SELECT a FROM t WHERE n = 'x LIKE "%foo%"' LIMIT 1`:         0,
+		`SELECT a FROM t WHERE n = 'x LIKE ''%foo%''' LIMIT 1`:       0,
+		`SELECT a FROM t WHERE n = $$x LIKE '%foo%'$$ LIMIT 1`:       0,
+		"SELECT `x LIKE '%foo%'` FROM t LIMIT 1":                     0,
+		`SELECT a FROM t WHERE n = 'LIKE' AND m LIKE '%foo' LIMIT 1`: 1,
+		`SELECT a FROM t WHERE n = E'\'' AND m ILIKE '%foo' LIMIT 1`: 1,
+	} {
+		for _, d := range []Dialect{DialectUnknown, DialectPostgres, DialectMySQL} {
+			if got := filterByRule(Default().WithDialect(d).Analyze(sql), "leading-wildcard"); got != want {
+				t.Errorf("%s: leading-wildcard reported %d times on %q, want %d", d, got, sql, want)
+			}
+		}
+	}
+	// The term length must come from the predicate, not from the value.
+	st, _ := NewFallbackParser().Parse(`SELECT a FROM t WHERE n = 'LIKE "%longterm"' AND m LIKE '%ab'`)
+	if st.LeadingWildcardTermLen != 2 {
+		t.Errorf("LeadingWildcardTermLen = %d, want 2", st.LeadingWildcardTermLen)
+	}
+	// A query cut off inside the pattern has no known term length.
+	st, _ = NewFallbackParser().Parse(`SELECT a FROM t WHERE m LIKE '%ab`)
+	if !st.LeadingWildcardLike || st.LeadingWildcardTermLen != 0 {
+		t.Errorf("cut-off pattern: found %v, length %d, want true, 0", st.LeadingWildcardLike, st.LeadingWildcardTermLen)
+	}
+}
+
 // Postgres nests block comments and ends a line comment at a carriage return.
 func TestAnalyzeReadsPostgresComments(t *testing.T) {
 	a := Default().WithDialect(DialectPostgres)

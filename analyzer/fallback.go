@@ -34,14 +34,14 @@ var (
 	// I?LIKE matches both LIKE and Postgres' case-insensitive ILIKE; the \b
 	// before it keeps the "I" from matching inside words like DISLIKE.
 	fbLeadingWildcardRe = regexp.MustCompile(`(?i)\bI?LIKE\s+['"]\s*%`)
-	// Best-effort capture of a LIKE/ILIKE pattern's literal body. Does not model
-	// embedded/escaped quotes; the fallback is heuristic by contract.
-	fbLikeLiteralRe = regexp.MustCompile(`(?i)\bI?LIKE\s+['"]([^'"]*)['"]`)
-	fbWhereRe       = regexp.MustCompile(`(?i)\bWHERE\b`)
-	fbLimitRe       = regexp.MustCompile(`(?i)\bLIMIT\b`)
-	fbOrderByRe     = regexp.MustCompile(`(?i)\bORDER\s+BY\b`)
-	fbFromRe        = regexp.MustCompile(`(?i)\bFROM\b`)
-	fbSelectStarRe  = regexp.MustCompile(`(?i)\bSELECT\s+(?:DISTINCT\s+)?(?:[a-z_][a-z0-9_]*\s*\.\s*)?\*`)
+	// fbWildcardBodyRe captures a quoted pattern that begins with a wildcard, up
+	// to the first quote inside it.
+	fbWildcardBodyRe = regexp.MustCompile(`^['"](\s*%[^'"]*)(['"]?)`)
+	fbWhereRe        = regexp.MustCompile(`(?i)\bWHERE\b`)
+	fbLimitRe        = regexp.MustCompile(`(?i)\bLIMIT\b`)
+	fbOrderByRe      = regexp.MustCompile(`(?i)\bORDER\s+BY\b`)
+	fbFromRe         = regexp.MustCompile(`(?i)\bFROM\b`)
+	fbSelectStarRe   = regexp.MustCompile(`(?i)\bSELECT\s+(?:DISTINCT\s+)?(?:[a-z_][a-z0-9_]*\s*\.\s*)?\*`)
 	// fbSelectDistinctRe anchors DISTINCT to right after SELECT, so an
 	// aggregate-level DISTINCT (COUNT(DISTINCT x)) does not match.
 	fbSelectDistinctRe = regexp.MustCompile(`(?i)\bSELECT\s+DISTINCT(?:ROW)?\b`)
@@ -143,10 +143,7 @@ func (p *FallbackParser) Parse(sql string) (*Statement, error) {
 	// Leading-wildcard LIKE is detected before literal contents are blanked,
 	// because the pattern lives inside the literal. Comments are already gone,
 	// so a commented-out LIKE won't trigger.
-	st.LeadingWildcardLike = fbLeadingWildcardRe.MatchString(noComments)
-	if st.LeadingWildcardLike {
-		st.LeadingWildcardTermLen = leadingWildcardTermLen(noComments)
-	}
+	st.LeadingWildcardLike, st.LeadingWildcardTermLen = leadingWildcard(noComments, r)
 
 	sanitized := blankStringLiterals(noComments, r)
 
@@ -210,21 +207,49 @@ func insertColumnsListed(sanitized string) bool {
 	return strings.Contains(rest[:data[0]], "(")
 }
 
-// leadingWildcardTermLen returns the length of the longest searchable term
-// (the LIKE literal with surrounding '%' trimmed) among patterns that begin
-// with a wildcard. Comment-free input is expected.
-func leadingWildcardTermLen(noComments string) int {
-	max := 0
-	for _, m := range fbLikeLiteralRe.FindAllStringSubmatch(noComments, -1) {
-		body := strings.TrimSpace(m[1])
-		if !strings.HasPrefix(body, "%") {
+// leadingWildcard reports whether a LIKE pattern begins with a wildcard, and
+// the length of the longest searchable term (the pattern without its outer '%')
+// among those. A LIKE inside a quoted run is not a predicate, so it is skipped.
+// Comment-free input is expected.
+func leadingWildcard(s string, r serverReading) (found bool, termLen int) {
+	if !fbLeadingWildcardRe.MatchString(s) {
+		return false, 0
+	}
+	for i := 0; i < len(s); {
+		if s[i] == '$' {
+			if j, _, ok := scanDollarQuoted(s, i); ok {
+				i = j
+				continue
+			}
+		}
+		if !opensQuoted(s, i) {
+			i++
 			continue
 		}
-		if n := len(strings.Trim(body, "%")); n > max {
-			max = n
+		if followsLike(s[:i]) {
+			if m := fbWildcardBodyRe.FindStringSubmatch(s[i:]); m != nil {
+				found = true
+				if m[2] != "" { // the length of an unterminated pattern is unknown
+					termLen = max(termLen, len(strings.Trim(strings.TrimSpace(m[1]), "%")))
+				}
+			}
 		}
+		i = skipQuoted(s, i, r)
 	}
-	return max
+	return found, termLen
+}
+
+// followsLike reports whether prefix ends in LIKE or ILIKE and whitespace.
+func followsLike(prefix string) bool {
+	p := strings.TrimRight(prefix, sqlSpace)
+	return len(p) < len(prefix) && (hasTrailingWord(p, "LIKE") || hasTrailingWord(p, "ILIKE"))
+}
+
+// opensQuoted reports whether a quoted run opens at s[i]. A lone backtick does
+// not open one.
+func opensQuoted(s string, i int) bool {
+	c := s[i]
+	return c == '\'' || c == '"' || c == '`' && strings.IndexByte(s[i+1:], '`') >= 0
 }
 
 // hasNonSargablePredicate reports whether the WHERE clause applies a function
@@ -811,7 +836,7 @@ func blankStringLiterals(s string, r serverReading) string {
 				continue
 			}
 		}
-		if c == '\'' || c == '"' || (c == '`' && strings.IndexByte(s[i+1:], '`') >= 0) {
+		if opensQuoted(s, i) {
 			i = blankQuotedRun(&b, s, i, r)
 			continue
 		}
