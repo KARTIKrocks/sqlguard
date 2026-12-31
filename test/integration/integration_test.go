@@ -16,6 +16,7 @@ import (
 	"context"
 	"database/sql"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -41,10 +42,24 @@ const (
 // driver is the database/sql driver name ("pgx" or "mysql").
 func connect(t *testing.T, env, driver string) *sql.DB {
 	t.Helper()
+	return connectWith(t, env, driver, "")
+}
+
+// connectWith is connect with one parameter appended to the DSN.
+func connectWith(t *testing.T, env, driver, param string) *sql.DB {
+	t.Helper()
 
 	dsn := os.Getenv(env)
 	if dsn == "" {
 		t.Skipf("%s not set; start the stack with `docker compose -f test/integration/docker-compose.yml up -d --wait`", env)
+	}
+
+	if param != "" {
+		sep := "?"
+		if strings.Contains(dsn, "?") {
+			sep = "&"
+		}
+		dsn += sep + param
 	}
 
 	db, err := sql.Open(driver, dsn)

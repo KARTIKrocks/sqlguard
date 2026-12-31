@@ -111,17 +111,25 @@ not rely on parameterization:
 
 1. **Validation.** Empty input is refused. Multi-statement input is refused
    using a comment- and string-literal-aware check
-   (`analyzer.IsMultiStatement`), so a `;` hidden in a `--` comment, a
-   `/* */` block or a string cannot smuggle a second statement. That check
-   takes the _narrowest_ reading of a string literal — the opposite of
-   [`Redact`](redaction#when-the-dialect-is-ambiguous-it-over-redacts), which
-   takes the widest. The two have opposite fail-safe directions: redaction
-   must never leave a literal byte in its output, while this check must never
-   miss a separator, so `'a\'; DROP TABLE t; --'` is refused rather than read
-   as one literal. The statement is then classified with the fallback parser:
-   `SELECT` / `WITH` pass; `INSERT` / `UPDATE` / `DELETE` pass only with
-   `--allow-dml`; DDL, `SET`, transaction control and anything unrecognised
-   are always refused.
+   (`(*Analyzer).IsMultiStatement`), so a `;` hidden in a `--` comment, a
+   `/* */` block or a string cannot smuggle a second statement. Servers
+   disagree about where a string or a comment ends, so the check reads the
+   query once for each way a server of the `--dialect` can, whatever its
+   settings or character set, and refuses it if _any_ reading finds a second
+   statement. `'a\'; DROP TABLE t; --'` is refused although MySQL reads it as
+   one string by default. The statement is then classified with the fallback
+   parser: `SELECT` / `WITH` pass; `INSERT` / `UPDATE` / `DELETE` pass only
+   with `--allow-dml`; DDL, `SET`, transaction control and anything
+   unrecognised are always refused.
+
+   _Changed in 0.6._ Before, the check varied only its reading of `$$`, so a
+   separator after a backslash-escaped quote (`SELECT '\''; …`), a quote in a
+   backtick name or a quote in a `#` comment went unseen. The drivers refuse
+   a second statement by default, so it could run only on a connection that
+   allows several: `multiStatements=true` on MySQL, or
+   `default_query_exec_mode=simple_protocol` with pgx. A `;` inside a
+   dollar-quoted body is now accepted with `--dialect postgres`, where it is
+   never a separator.
 
    _Changed in 0.5._ The row-inserting dialect keywords `REPLACE` and
    `UPSERT` now classify as `INSERT` rather than as unrecognised, so

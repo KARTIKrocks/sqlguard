@@ -174,6 +174,7 @@ configurable subset.
 | `analyzer.Redact(sql string) string`                                                     | Literals → `?`, comments stripped, structure kept.                       |
 | `analyzer.Fingerprint(sql string) string`                                                | `Redact` + whitespace collapse + list fold.                              |
 | `analyzer.IsMultiStatement(sql string) bool`                                             | Comment- and string-aware `;` check.                                     |
+| `(*Analyzer).IsMultiStatement(sql string) bool` _0.6+_                                   | The same check, read only in this analyzer's dialect.                    |
 | `analyzer.ParseIgnoreComment(text string) (all bool, rules map[string]bool, found bool)` | Parse a Go comment for a suppression directive.                          |
 | `analyzer.RuleNames() []string`                                                          | Every registered rule name, sorted.                                      |
 | `analyzer.NewFallbackParser() *FallbackParser`                                           | The zero-dependency parser, for delegation.                              |

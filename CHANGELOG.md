@@ -121,6 +121,22 @@ the same version in lockstep.
 
 ### Security
 
+- **`sqlguard explain` refuses a second statement hidden by quoting.** The
+  multi-statement check read backslashes, backtick names and comments one
+  fixed way, so `SELECT '\''; DROP TABLE t` on MySQL, or the same with
+  `E'\''` on PostgreSQL, passed as a single statement. A quote in a backtick
+  name or a `#` comment, and a `--` that MySQL does not read as a comment,
+  hid a separator too. The drivers reject a second statement by default, so
+  it could run only over a connection with `multiStatements=true` (MySQL) or
+  `default_query_exec_mode=simple_protocol` (pgx). There it was executed and
+  could commit, despite the rolled-back transaction. This affects anyone
+  passing untrusted SQL to `sqlguard explain` or `explain.PlanAnalyzer` over
+  such a connection. The check now reads the query each way a server of the
+  connected dialect can, including MySQL connections with a character set such
+  as GBK or latin1, and refuses it if any reading finds a second statement. A
+  few unusual single statements with a `;` near ambiguous quoting are refused
+  as a result. `analyzer.IsMultiStatement` covers every dialect; the new
+  `(*Analyzer).IsMultiStatement` covers the analyzer's own.
 - **pgx v5.14.1 brings fixes to TLS and authentication checks that `sqlguard
   explain` relies on.** `sslmode=verify-ca` without a root certificate
   accepted a certificate for any host ([GHSA-w722-7wvf-5whx]); it now also

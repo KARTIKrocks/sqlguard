@@ -791,27 +791,13 @@ func skipBlockComment(s string, i int) int {
 // would read as having a LIMIT clause — and a stray quote in the body would
 // open a literal that runs to the end of the input.
 //
-// Callers that must not let a literal hide a statement separator use
-// blankLiterals directly with both dialect readings; see IsMultiStatement.
-//
-// Backtick-quoted identifiers are reduced to `x` too. IsMultiStatement does not: a
-// backtick is no quote in Postgres, and a run of them must not hide a ";".
-func blankStringLiterals(s string) string { return blankQuoted(s, true, true) }
-
-// blankLiterals is blankStringLiterals with the dollar-quote reading made
-// explicit. dollarQuotes selects whether "$tag$...$tag$" is a literal
-// (Postgres) or ordinary identifier bytes (MySQL and everything else).
-func blankLiterals(s string, dollarQuotes bool) string {
-	return blankQuoted(s, dollarQuotes, false)
-}
-
-// blankQuoted is blankLiterals with backtick identifiers optionally reduced.
-func blankQuoted(s string, dollarQuotes, backticks bool) string {
+// Backtick-quoted identifiers are reduced to `x` too.
+func blankStringLiterals(s string) string {
 	var b strings.Builder
 	b.Grow(len(s))
 	for i := 0; i < len(s); {
 		c := s[i]
-		if dollarQuotes && c == '$' {
+		if c == '$' {
 			if j, tagLen, ok := scanDollarQuoted(s, i); ok {
 				tag := s[i : i+tagLen]
 				b.WriteString(tag)
@@ -820,7 +806,7 @@ func blankQuoted(s string, dollarQuotes, backticks bool) string {
 				continue
 			}
 		}
-		if c == '\'' || c == '"' || (backticks && c == '`' && strings.IndexByte(s[i+1:], '`') >= 0) {
+		if c == '\'' || c == '"' || (c == '`' && strings.IndexByte(s[i+1:], '`') >= 0) {
 			i = blankQuotedRun(&b, s, i)
 			continue
 		}
