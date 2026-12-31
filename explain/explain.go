@@ -182,14 +182,18 @@ func (p *PlanAnalyzer) validate(query string) (string, analyzer.StmtKind, error)
 	}
 }
 
-// classify returns the statement kind. A backslash can hide a DML keyword or
-// not depending on the server's settings, so q is a SELECT only if it is one
-// with and without the dialect's escapes.
+// otherReading rewrites a query so the parser reads it as a server that takes
+// backslashes literally and runs executable comments.
+var otherReading = strings.NewReplacer(`\`, "^", "/*!", " ", "/*M!", " ")
+
+// classify returns the statement kind. Whether a backslash or an executable
+// comment hides a DML keyword depends on the server, so q is a SELECT only if
+// neither reading finds DML.
 func (p *PlanAnalyzer) classify(q string) analyzer.StmtKind {
-	parser := analyzer.NewFallbackParser()
-	st, _ := parser.WithDialect(p.lexer.Dialect()).Parse(q)
-	if plain, _ := parser.Parse(q); st.Kind == analyzer.StmtSelect && isDML(plain.Kind) {
-		return plain.Kind
+	parser := analyzer.NewFallbackParser().WithDialect(p.lexer.Dialect())
+	st, _ := parser.Parse(q)
+	if other, _ := parser.Parse(otherReading.Replace(q)); st.Kind == analyzer.StmtSelect && isDML(other.Kind) {
+		return other.Kind
 	}
 	return st.Kind
 }

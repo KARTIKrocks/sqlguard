@@ -80,8 +80,9 @@ the same version in lockstep.
 - **The rules read MySQL comments and escaped quotes.** The default parser
   took a `#` comment for SQL and ignored backslashes, so
   `DELETE FROM t # where is the filter?` reported nothing, while
-  `UPDATE t SET name = 'O\'Brien' WHERE id = 1` and `SET n = 5--1 WHERE id = 1`
-  were falsely reported as `update-without-where`. With a MySQL dialect it now
+  `UPDATE t SET name = 'O\'Brien' WHERE id = 1` and
+  `UPDATE t SET n = 5--1 WHERE id = 1` were falsely reported as
+  `update-without-where`. With a MySQL dialect it now
   reads both as MySQL's default `sql_mode` does; set `dialect: mysql` for
   `sqlguard scan`, which cannot detect it. `mysqlparser` and `sqlguard
   explain` do the same, so `explain` accepts a query that starts with a `#`

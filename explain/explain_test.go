@@ -112,9 +112,13 @@ func TestValidateReadsMySQLComments(t *testing.T) {
 	}
 	for q, want := range map[string]analyzer.StmtKind{
 		"# note\nSELECT 1": analyzer.StmtSelect,
-		// DML under NO_BACKSLASH_ESCAPES, so it needs the opt-in.
-		`WITH c AS (SELECT '\' AS a) DELETE FROM t WHERE b = 'x'`: analyzer.StmtDelete,
-		"# SELECT\nDELETE FROM t":                                 analyzer.StmtDelete,
+		"WITH c AS (SELECT 1) # delete later\nSELECT * FROM c": analyzer.StmtSelect,
+		// DML under NO_BACKSLASH_ESCAPES, or on some versions, so these need
+		// the opt-in.
+		"# note\nWITH c AS (SELECT '\\' AS a) DELETE FROM t WHERE b = 'x'": analyzer.StmtDelete,
+		"WITH c AS (SELECT 1) /*!50000 DELETE FROM t */":                   analyzer.StmtDelete,
+		`WITH c AS (SELECT '\' AS a) DELETE FROM t WHERE b = 'x'`:          analyzer.StmtDelete,
+		"# SELECT\nDELETE FROM t":                                          analyzer.StmtDelete,
 	} {
 		if _, kind, _ := p.validate(q); kind != want {
 			t.Errorf("validate(%q) kind = %v, want %v", q, kind, want)
