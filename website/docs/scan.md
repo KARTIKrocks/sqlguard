@@ -78,9 +78,26 @@ where the fix goes.
 
 Any call whose method name is one of `Query`, `QueryContext`, `QueryRow`,
 `QueryRowContext`, `Exec`, `ExecContext`, `Prepare` or `PrepareContext`, on
-any receiver — `*sql.DB`, `*sql.Tx`, `*sql.Conn`, an `sqlx.DB`, a repository
-interface of your own. The first argument is taken as the SQL — the second
-for the `…Context` variants, whose first argument is the `ctx`.
+any receiver — `*sql.DB`, `*sql.Tx`, `*sql.Conn`, an `sqlx.DB`, a `pgx.Tx`, a
+repository interface of your own. Which argument is the SQL depends on the
+call:
+
+| Call                                                                      | SQL argument                      |
+| ------------------------------------------------------------------------- | --------------------------------- |
+| `db.Query(sql, …)`, `db.Prepare(sql)`                                     | the first                         |
+| `db.QueryContext(ctx, sql, …)` — any `…Context` method                    | the second                        |
+| `tx.Exec(ctx, sql, …)` — the first argument is a `context.Context` _0.6+_ | the second                        |
+| `tx.Prepare(ctx, name, sql)` — pgx's `Prepare` _0.6+_                     | the third, not the statement name |
+| `batch.Queue(sql, …)` — on a `pgx.Batch` only _0.6+_                      | the first                         |
+
+The context is recognised by its type, so a value that implements
+`context.Context` counts too. `Queue` is matched by receiver type because the
+name is common in code that has nothing to do with SQL.
+
+_Changed in 0.6._ Before, the argument was chosen by method name alone, so for
+native pgx (`pgx.Conn`, `pgx.Tx`, `pgxpool.Pool`) the scanner read `ctx` as the
+query and silently skipped the call. A scan that used to pass may now report
+real issues.
 
 `_test.go` files, hidden directories, `vendor/` and `node_modules/` are
 skipped, plus anything matching `scan.exclude-paths` in your config.
@@ -108,6 +125,9 @@ placeholder identifier, so the SQL keeps enough structure for the rules:
 If the target is not a loadable module (no `go.mod`, or a build failure),
 the scanner falls back to a plain `go/parser` walk that still resolves
 inline literals, so a broken tree is reported rather than silently skipped.
+Without types it guesses the argument: the first one if it is a literal,
+otherwise a later one that is. `Batch.Queue` is not scanned there, since its
+receiver type is unknown.
 
 ## Suppressing a finding
 

@@ -33,6 +33,13 @@ the same version in lockstep.
 
 ### Fixed
 
+- **`sqlguard scan` no longer skips native pgx queries.** The scanner chose
+  the SQL argument by method name, so for `tx.Exec(ctx, "DELETE FROM t")` it
+  read `ctx` as the query, could not resolve it, and reported no issues with
+  exit code 0. A first argument that is, or implements, `context.Context` is
+  now skipped by type, on any receiver. pgx's `Prepare(ctx, name, sql)` and
+  `(*pgx.Batch).Queue(sql, …)` are scanned too. **A scan that used to pass may
+  now report real issues and exit 1.**
 - **MySQL `"double-quoted"` values are redacted** ([#62]). MySQL's default
   `sql_mode` reads `"…"` as a string, and redaction kept every double-quoted
   run as an identifier, so `WHERE email = "alice@example.com"` reached the

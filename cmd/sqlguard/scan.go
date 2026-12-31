@@ -21,7 +21,8 @@ import (
 	"golang.org/x/tools/go/packages"
 )
 
-// SQL method names we look for on any receiver.
+// SQL method names we look for on any receiver. pgx's Batch.Queue is matched
+// separately, by receiver type (see isPgxBatchQueue).
 var sqlMethods = map[string]bool{
 	"Query":           true,
 	"QueryContext":    true,
@@ -375,11 +376,11 @@ func scanASTFile(fset *token.FileSet, f *ast.File, info *types.Info, a *analyzer
 		}
 
 		sel, ok := call.Fun.(*ast.SelectorExpr)
-		if !ok || !sqlMethods[sel.Sel.Name] {
+		if !ok || (!sqlMethods[sel.Sel.Name] && !isPgxBatchQueue(info, sel)) {
 			return true
 		}
 
-		arg := queryArgExpr(sel.Sel.Name, call.Args)
+		arg := queryArgExpr(info, call)
 		if arg == nil {
 			return true
 		}
@@ -435,17 +436,170 @@ func buildSuppressor(fset *token.FileSet, f *ast.File) func(line int) (bool, map
 	}
 }
 
-// queryArgExpr returns the expression holding the SQL string for a given SQL
-// method (the first arg, or the second for *Context variants).
-func queryArgExpr(methodName string, args []ast.Expr) ast.Expr {
-	argIdx := 0
-	if strings.HasSuffix(methodName, "Context") {
-		argIdx = 1
-	}
-	if argIdx >= len(args) {
+// queryArgExpr returns the expression holding the SQL string of a SQL method
+// call: the first argument, or the one after the context (and, for pgx's
+// Prepare, after the statement name). It returns nil if there is none.
+func queryArgExpr(info *types.Info, call *ast.CallExpr) ast.Expr {
+	args := call.Args
+	if len(args) == 0 {
 		return nil
 	}
-	return args[argIdx]
+	name := calleeName(call)
+
+	// An unresolved argument still has the type of the parameter it is for.
+	sig := signatureOf(info, call)
+	first := typeOf(info, args[0])
+	if first == nil && sig != nil && sig.Params().Len() > 0 {
+		first = sig.Params().At(0).Type()
+	}
+
+	idx := 0
+	switch {
+	case strings.HasSuffix(name, "Context"):
+		idx = 1
+	case first == nil:
+		idx = guessQueryArg(info, name, args)
+	case isContext(first):
+		idx = 1
+		if name == "Prepare" && preparesByName(info, sig, args) {
+			idx = 2
+		}
+	}
+	if idx >= len(args) {
+		return nil
+	}
+	return args[idx]
+}
+
+// guessQueryArg picks the SQL argument when neither the first one nor the
+// method has a known type. A first argument that resolves to text is the SQL;
+// otherwise it may be a context, so a later one that does resolve is preferred.
+func guessQueryArg(info *types.Info, name string, args []ast.Expr) int {
+	candidates := []int{0, 1}
+	if name == "Prepare" {
+		candidates = []int{0, 2, 1}
+	}
+	for _, i := range candidates {
+		if i < len(args) && resolveQuery(info, args[i]) != "" {
+			return i
+		}
+	}
+	return 0
+}
+
+// preparesByName reports whether a context-first Prepare call has pgx's
+// (ctx, name, sql) shape. The signature decides when it is known, so a string
+// passed to a trailing ...any, or a (ctx, sql, name) method, is not misread.
+func preparesByName(info *types.Info, sig *types.Signature, args []ast.Expr) bool {
+	if len(args) < 3 {
+		return false
+	}
+	if sig == nil {
+		// The statement name may be unresolved too; the SQL is what matters.
+		name := typeOf(info, args[1])
+		return (name == nil || isString(name)) && isString(typeOf(info, args[2]))
+	}
+	params := sig.Params()
+	if params.Len() < 3 || !isString(params.At(1).Type()) || !isString(params.At(2).Type()) {
+		return false
+	}
+	return !namedLikeSQL(params.At(1)) || namedLikeSQL(params.At(2))
+}
+
+// namedLikeSQL reports whether a parameter's name says it holds a query.
+func namedLikeSQL(v *types.Var) bool {
+	name := strings.ToLower(v.Name())
+	return strings.Contains(name, "sql") || strings.Contains(name, "query")
+}
+
+// signatureOf returns the signature of the called method, or nil when it is
+// not known.
+func signatureOf(info *types.Info, call *ast.CallExpr) *types.Signature {
+	t := typeOf(info, call.Fun)
+	if t == nil {
+		return nil
+	}
+	sig, _ := t.Underlying().(*types.Signature)
+	return sig
+}
+
+func calleeName(call *ast.CallExpr) string {
+	if sel, ok := call.Fun.(*ast.SelectorExpr); ok {
+		return sel.Sel.Name
+	}
+	return ""
+}
+
+// typeOf returns the type of e, or nil when it is not known: no type info, or
+// an expression the type checker could not resolve.
+func typeOf(info *types.Info, e ast.Expr) types.Type {
+	if info == nil {
+		return nil
+	}
+	t := info.TypeOf(e)
+	if t == nil || t == types.Typ[types.Invalid] {
+		return nil
+	}
+	return t
+}
+
+func isString(t types.Type) bool {
+	if t == nil {
+		return false
+	}
+	b, ok := t.Underlying().(*types.Basic)
+	return ok && b.Info()&types.IsString != 0
+}
+
+// contextMethods maps context.Context's methods to their parameter and result
+// counts.
+var contextMethods = map[string][2]int{
+	"Deadline": {0, 2},
+	"Done":     {0, 1},
+	"Err":      {0, 1},
+	"Value":    {1, 1},
+}
+
+// isContext reports whether t is or implements context.Context. It compares
+// method shapes because the scanned package need not import context itself (a
+// *gin.Context is enough), which leaves no interface to test against.
+func isContext(t types.Type) bool {
+	for name, want := range contextMethods {
+		obj, _, _ := types.LookupFieldOrMethod(t, false, nil, name)
+		fn, ok := obj.(*types.Func)
+		if !ok {
+			return false
+		}
+		sig := fn.Signature()
+		if sig.Params().Len() != want[0] || sig.Results().Len() != want[1] {
+			return false
+		}
+	}
+	return true
+}
+
+var pgxPackage = regexp.MustCompile(`^github\.com/jackc/pgx(/v\d+)?$`)
+
+// isPgxBatchQueue reports whether sel is pgx's (*Batch).Queue. It needs type
+// info: "Queue" alone is too common a name to match.
+func isPgxBatchQueue(info *types.Info, sel *ast.SelectorExpr) bool {
+	if info == nil || sel.Sel.Name != "Queue" {
+		return false
+	}
+	fn, ok := info.Uses[sel.Sel].(*types.Func)
+	if !ok || fn.Signature().Recv() == nil {
+		return false
+	}
+	recv := types.Unalias(fn.Signature().Recv().Type())
+	if ptr, ok := recv.(*types.Pointer); ok {
+		recv = types.Unalias(ptr.Elem())
+	}
+	named, ok := recv.(*types.Named)
+	if !ok {
+		return false
+	}
+	obj := named.Obj()
+	return obj.Name() == "Batch" && obj.Pkg() != nil && pgxPackage.MatchString(obj.Pkg().Path())
 }
 
 // resolveQuery turns a query-argument expression into SQL text. The single
