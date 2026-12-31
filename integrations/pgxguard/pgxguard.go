@@ -105,9 +105,9 @@ func (t *Tracer) TraceBatchStart(ctx context.Context, _ *pgx.Conn, _ pgx.TraceBa
 }
 
 // TraceBatchQuery analyzes each statement in a batch (static rules + N+1).
-// Per-statement latency is not exposed by pgx's batch tracer — only the
-// whole-batch round trip — so slow-query timing is intentionally not
-// reported here rather than reported wrongly.
+// Slow-query timing is intentionally not reported: the server can hold back
+// results until the batch ends, so data.ReadStartTime charges a slow
+// statement's time to whichever result was read first.
 func (t *Tracer) TraceBatchQuery(_ context.Context, _ *pgx.Conn, data pgx.TraceBatchQueryData) {
 	t.g.Check(data.SQL)
 }

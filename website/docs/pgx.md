@@ -42,6 +42,26 @@ pgxguard.Apply(cfg)
 conn, err := pgx.ConnectConfig(ctx, cfg)
 ```
 
+## With `Connect2` and `New2`
+
+pgx 5.14 added constructors that take a connection string and options instead
+of a config, so `Apply` and `ApplyPool` have nothing to install on. Pass the
+tracer in the options:
+
+```go
+tracer := pgxguard.NewTracer(middleware.WithSlowQueryThreshold(50*time.Millisecond))
+
+conn, err := pgx.Connect2(ctx, dsn, pgx.ConnectOptions2{Tracer: tracer})
+
+pool, err := pgxpool.New2(ctx, dsn, pgxpool.Options{
+    Connection: pgx.ConnectOptions2{Tracer: tracer},
+})
+```
+
+To keep another tracer as well, combine them with `multitracer.New`, as
+[below](#keeping-a-handle-for-resetn1). pgx does not yet cover these
+constructors with its semantic version guarantees.
+
 ## API
 
 | Symbol                                                                               | Use                                                                                 |
@@ -92,9 +112,11 @@ func handler(w http.ResponseWriter, r *http.Request) {
 | `SendBatch`                                | `BatchTracer`, per statement | yes          | yes | **no**          |
 | `CopyFrom`                                 | —                            | no           | no  | no              |
 
-- **Batches**: pgx exposes only the whole-batch round trip, not
-  per-statement latency, so `slow-query` is deliberately not reported for
-  batch statements rather than reported wrongly.
+- **Batches**: `slow-query` is deliberately not reported for batch
+  statements. pgx 5.12 added `TraceBatchQueryData.ReadStartTime`, but it
+  measures reading a result, not running the statement. PostgreSQL can hold
+  small results back until the batch ends, so one slow statement would be
+  reported against whichever result was read first.
 - **`PrepareTracer` is intentionally not implemented**: execution already
   routes through `QueryTracer`, so tracing `Prepare` as well would
   double-report findings and inflate N+1 counts.
