@@ -245,6 +245,8 @@ func quotedSpans(s string, r serverReading) []span {
 			}
 		case opensQuoted(s, i):
 			end, ok = skipQuoted(padded, i, r), true
+		case s[i] == '[' && r.sqlite: // a SQLite [name]
+			end, ok = r.skipToken(padded, i), true
 		case r.opensLineComment(s, i): // a "#" that r alone reads as one
 			end = r.skipLine(s, i)
 		}

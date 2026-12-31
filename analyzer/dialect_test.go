@@ -175,6 +175,7 @@ func TestAnalyzeIgnoresLikeInsideQuotes(t *testing.T) {
 		`SELECT a FROM t WHERE n = 'O\'B' AND m LIKE '%foo' AND k = 'P\'Q' LIMIT 1`,
 		`SELECT a FROM t WHERE n = 'C:\' AND m LIKE '%foo' LIMIT 1`,
 		`SELECT [it's] FROM t WHERE m LIKE '%foo' LIMIT 1`,
+		`SELECT [it's] FROM t WHERE m LIKE '%foo' ORDER BY [it's] LIMIT 1`,
 		"SELECT a FROM t # it's\nWHERE m LIKE '%foo' LIMIT 1",
 		"SELECT a FROM t # it's\nWHERE m LIKE '%foo' # it's\nLIMIT 1",
 	} {
