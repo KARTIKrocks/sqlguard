@@ -15,6 +15,8 @@ package integration
 import (
 	"context"
 	"database/sql"
+	"fmt"
+	"net/url"
 	"os"
 	"strings"
 	"testing"
@@ -45,8 +47,8 @@ func connect(t *testing.T, env, driver string) *sql.DB {
 	return connectWith(t, env, driver, "")
 }
 
-// connectWith is connect with one parameter appended to the DSN.
-func connectWith(t *testing.T, env, driver, param string) *sql.DB {
+// connectWith is connect with params, written as a URL query, set in the DSN.
+func connectWith(t *testing.T, env, driver, params string) *sql.DB {
 	t.Helper()
 
 	dsn := os.Getenv(env)
@@ -54,14 +56,10 @@ func connectWith(t *testing.T, env, driver, param string) *sql.DB {
 		t.Skipf("%s not set; start the stack with `docker compose -f test/integration/docker-compose.yml up -d --wait`", env)
 	}
 
-	if param != "" {
-		sep := "?"
-		if strings.Contains(dsn, "?") {
-			sep = "&"
-		}
-		dsn += sep + param
+	dsn, err := withParams(driver, dsn, params)
+	if err != nil {
+		t.Fatalf("%s: %v", env, err)
 	}
-
 	db, err := sql.Open(driver, dsn)
 	if err != nil {
 		t.Fatalf("open %s: %v", driver, err)
@@ -74,6 +72,44 @@ func connectWith(t *testing.T, env, driver, param string) *sql.DB {
 		t.Fatalf("ping %s: %v", driver, err)
 	}
 	return db
+}
+
+// withParams returns dsn with each parameter in params set, replacing the
+// value dsn gives it. Every other setting is kept.
+func withParams(driver, dsn, params string) (string, error) {
+	if params == "" {
+		return dsn, nil
+	}
+	set, err := url.ParseQuery(params)
+	if err != nil {
+		return "", err
+	}
+	if driver == "mysql" {
+		// The parameters follow the last "/"; a "?" before it is in the
+		// password. The driver keeps the last value of a repeated parameter.
+		sep := "?"
+		if strings.Contains(dsn[strings.LastIndexByte(dsn, '/')+1:], "?") {
+			sep = "&"
+		}
+		return dsn + sep + params, nil
+	}
+	if !strings.Contains(dsn, "://") {
+		// Keyword form, where pgx also keeps the last value.
+		for k := range set {
+			dsn += fmt.Sprintf(" %s='%s'", k, set.Get(k))
+		}
+		return dsn, nil
+	}
+	u, err := url.Parse(dsn)
+	if err != nil {
+		return "", err
+	}
+	q := u.Query()
+	for k := range set {
+		q.Set(k, set.Get(k))
+	}
+	u.RawQuery = q.Encode()
+	return u.String(), nil
 }
 
 // exec runs each statement in order, failing the test on the first error. Each

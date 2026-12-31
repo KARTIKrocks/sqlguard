@@ -82,9 +82,10 @@ reviews:
         per way a real server can (serverReadings) and refuses when ANY reading
         finds a ';' with SQL after it, because each reading is blind to a payload
         another catches. A reading fixes every lexical rule together: backslash
-        escapes, $$, backtick names, # and -- comments, comment nesting. MySQL's
-        reading also depends on the connection's character set, so any ';' beside
-        bytes that vary with it (charsetDependent) is refused.
+        escapes, $$, backtick names, # and -- comments, comment nesting. A reading
+        also depends on the connection's character set, on Postgres as well as
+        MySQL, so a query with a ';' and bytes that vary with it
+        (charsetDependent) is refused.
         Note IsMultiStatement is explain's stacked-statement guard even though it lives here, and the MySQL
         --allow-dml path runs read-write where DDL implicit-commits past the
         rollback — weakening it is a security bypass, not a refactor.

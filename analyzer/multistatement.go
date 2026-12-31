@@ -70,7 +70,7 @@ var serverReadings = []serverReading{
 
 // separates reports whether, under r, s holds a ";" followed by more SQL.
 func (r serverReading) separates(s string) bool {
-	if r.mysql && charsetDependent(s) {
+	if r.charsetDependent(s) {
 		return separatorAfter(s, 0)
 	}
 	separated := false
@@ -97,18 +97,49 @@ func (r serverReading) separates(s string) bool {
 	return false
 }
 
-// charsetDependent reports whether MySQL's reading of s depends on the
-// connection's character set. After a high byte, a backslash or a backtick can
-// be the second half of a GBK, Big5 or Shift JIS character, and a "$" can
-// start a token; after "--", a high byte can be a space, as 0xA0 is in latin1.
-func charsetDependent(s string) bool {
-	for i := 1; i < len(s); i++ {
-		if s[i-1] >= 0x80 && strings.IndexByte("\\`$", s[i]) >= 0 {
+// charsetDependent reports whether the server's reading of s depends on the
+// connection's character set. In GBK, Big5 or Shift JIS a byte from 0x40 up,
+// such as a backslash, can be the second half of a character. MySQL also lexes
+// high bytes by character set: 0xA0 is a space in latin1, so it can open a
+// "--" comment or end the name before a "$".
+func (r serverReading) charsetDependent(s string) bool {
+	for i := range len(s) {
+		rest := s[i+1:]
+		switch {
+		case s[i] >= 0x80 && rest != "":
+			if canEndCharacter(rest[0]) || r.mysql && rest[0] == '$' {
+				return true
+			}
+		case s[i] == '-' && r.mysql:
+			if len(rest) > 1 && rest[0] == '-' && rest[1] >= 0x80 {
+				return true
+			}
+		case s[i] == '$' && highDollarTag(rest):
 			return true
 		}
-		if s[i] >= 0x80 && strings.HasSuffix(s[:i], "--") {
-			return true
+	}
+	return false
+}
+
+// canEndCharacter reports whether c is punctuation that can be the second half
+// of a character. A letter can too, but is part of a name either way.
+func canEndCharacter(c byte) bool {
+	return c >= 0x40 && c < 0x7f && !isIdentByte(c)
+}
+
+// highDollarTag reports whether s starts with a dollar-quote tag and its
+// closing "$", with a high byte in the tag. Two byte sequences can encode the
+// same character, so tags that differ here can match on the server.
+func highDollarTag(s string) bool {
+	high := false
+	for i := range len(s) {
+		if s[i] == '$' {
+			return high
 		}
+		if !isIdentByte(s[i]) {
+			return false
+		}
+		high = high || s[i] >= 0x80
 	}
 	return false
 }

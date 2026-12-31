@@ -110,8 +110,8 @@ bugs, so treat a "simplification" here with suspicion:
    `explain` calls `Analyzer.IsMultiStatement`, so a Postgres query is not
    refused for how MySQL reads `--done`. Every server-setting variant of the
    connected dialect still runs, and so does `charsetDependent`: in GBK a
-   backslash can be the second half of a character, and in latin1 the byte
-   `0xA0` is a space, so MySQL reads the same bytes differently.
+   backslash can be the second half of a character, on Postgres as well as
+   MySQL, and in latin1 MySQL reads the byte `0xA0` as a space.
 
 Note that `IsMultiStatement` lives in `analyzer/` but is `explain`'s
 stacked-statement guard, and the MySQL `--allow-dml` path runs read-write

@@ -10,7 +10,7 @@ import (
 
 const smuggled = "; CREATE TABLE sqlguard_smuggled (id int)"
 
-// These connections accept several statements in one query, which the drivers
+// These connections accept several statements in one query, which these drivers
 // refuse by default, so only explain's own check stops the second one. Each
 // query is first run raw to prove the server does see two statements.
 func testSeparatorRefused(t *testing.T, db *sql.DB, dialect string, heads []string) {
@@ -81,6 +81,18 @@ func TestMySQL_SmuggledStatementRefused(t *testing.T) {
 
 // In some character sets a backslash or backtick is the second half of a
 // character, or a high byte is a space, so the same bytes read differently.
+func TestPostgres_SmuggledStatementRefusedInCharset(t *testing.T) {
+	// pgx sends an Exec without arguments by the simple protocol, which is
+	// enough to show the server sees two statements. It refuses to run a query
+	// that way in this encoding, but other drivers do not.
+	db := connectWith(t, envPostgres, "pgx", "client_encoding=GBK")
+	testSeparatorRefused(t, db, "postgres", []string{
+		"SELECT E'\xbf\\'",
+		"SELECT $\x83@$'$\x83@$",
+		"SELECT 1 AS \x83@$$",
+	})
+}
+
 func TestMySQL_SmuggledStatementRefusedInCharset(t *testing.T) {
 	heads := map[string][]string{
 		"gbk":    {"SELECT '\\'', '\xbf\\'", "SELECT 1 AS `\xbf``"},
