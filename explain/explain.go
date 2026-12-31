@@ -182,18 +182,27 @@ func (p *PlanAnalyzer) validate(query string) (string, analyzer.StmtKind, error)
 	}
 }
 
-// otherReading rewrites a query so the parser reads it as a server that takes
-// backslashes literally and runs executable comments.
-var otherReading = strings.NewReplacer(`\`, "^", "/*!", " ", "/*M!", " ")
+// Rewrites that make the parser read a query as a MySQL server that takes
+// backslashes literally, or that runs executable comments.
+var (
+	literalBackslashes = strings.NewReplacer(`\`, "^")
+	runComments        = strings.NewReplacer("/*!", " ", "/*M!", " ")
+)
 
-// classify returns the statement kind. Whether a backslash or an executable
-// comment hides a DML keyword depends on the server, so q is a SELECT only if
-// neither reading finds DML.
+// classify returns the statement kind. On MySQL, whether a backslash or an
+// executable comment hides a DML keyword depends on the server, so q is a
+// SELECT only if no combination of the two readings finds DML.
 func (p *PlanAnalyzer) classify(q string) analyzer.StmtKind {
 	parser := analyzer.NewFallbackParser().WithDialect(p.lexer.Dialect())
 	st, _ := parser.Parse(q)
-	if other, _ := parser.Parse(otherReading.Replace(q)); st.Kind == analyzer.StmtSelect && isDML(other.Kind) {
-		return other.Kind
+	if p.dialect != "mysql" || st.Kind != analyzer.StmtSelect {
+		return st.Kind
+	}
+	literal := literalBackslashes.Replace(q)
+	for _, v := range []string{literal, runComments.Replace(q), runComments.Replace(literal)} {
+		if other, _ := parser.Parse(v); isDML(other.Kind) {
+			return other.Kind
+		}
 	}
 	return st.Kind
 }

@@ -104,25 +104,45 @@ func TestValidateReadsTheDialect(t *testing.T) {
 	}
 }
 
-// Neither a MySQL "#" comment nor a backslash may hide the statement kind.
-func TestValidateReadsMySQLComments(t *testing.T) {
-	p, err := New(new(sql.DB), "mysql")
-	if err != nil {
-		t.Fatal(err)
+// Neither a comment nor a backslash may hide DML, or make a SELECT look like it.
+func TestValidateReadsCommentsAndEscapes(t *testing.T) {
+	tests := []struct {
+		dialect, sql string
+		want         analyzer.StmtKind
+	}{
+		{"mysql", "# note\nSELECT 1", analyzer.StmtSelect},
+		{"mysql", "WITH c AS (SELECT 1) # delete later\nSELECT * FROM c", analyzer.StmtSelect},
+		{"mysql", "# SELECT\nDELETE FROM t", analyzer.StmtDelete},
+		// DML under NO_BACKSLASH_ESCAPES.
+		{"mysql", `WITH c AS (SELECT '\' AS a) DELETE FROM t WHERE b = 'x'`, analyzer.StmtDelete},
+		{"mysql", "# note\nWITH c AS (SELECT '\\' AS a) DELETE FROM t WHERE b = 'x'", analyzer.StmtDelete},
+		// DML on the versions that run the comment, whatever the escapes.
+		{"mysql", "WITH c AS (SELECT 1) /*!50000 DELETE FROM t */", analyzer.StmtDelete},
+		{"mysql", `WITH c AS (SELECT 'it\'s' AS a) /*!50000 DELETE FROM t */`, analyzer.StmtDelete},
+		{"mysql", `WITH c AS (SELECT 'x\' AS a) /*!50000 DELETE FROM t */`, analyzer.StmtDelete},
+		// Postgres never runs a comment.
+		{"postgres", "WITH c AS (SELECT 1) /*! delete later */ SELECT * FROM c", analyzer.StmtSelect},
 	}
-	for q, want := range map[string]analyzer.StmtKind{
-		"# note\nSELECT 1": analyzer.StmtSelect,
-		"WITH c AS (SELECT 1) # delete later\nSELECT * FROM c": analyzer.StmtSelect,
-		// DML under NO_BACKSLASH_ESCAPES, or on some versions, so these need
-		// the opt-in.
-		"# note\nWITH c AS (SELECT '\\' AS a) DELETE FROM t WHERE b = 'x'": analyzer.StmtDelete,
-		"WITH c AS (SELECT 1) /*!50000 DELETE FROM t */":                   analyzer.StmtDelete,
-		`WITH c AS (SELECT '\' AS a) DELETE FROM t WHERE b = 'x'`:          analyzer.StmtDelete,
-		"# SELECT\nDELETE FROM t":                                          analyzer.StmtDelete,
-	} {
-		if _, kind, _ := p.validate(q); kind != want {
-			t.Errorf("validate(%q) kind = %v, want %v", q, kind, want)
-		}
+	for _, tt := range tests {
+		t.Run(tt.dialect+"/"+tt.sql, func(t *testing.T) {
+			p, err := New(new(sql.DB), tt.dialect)
+			if err != nil {
+				t.Fatal(err)
+			}
+			safe, kind, err := p.validate(tt.sql)
+			if kind != tt.want {
+				t.Errorf("kind = %v, want %v", kind, tt.want)
+			}
+			if tt.want == analyzer.StmtSelect {
+				if err != nil || safe != tt.sql {
+					t.Errorf("got (%q, %v), want the query unchanged", safe, err)
+				}
+				return
+			}
+			if safe != "" || err == nil || !strings.Contains(err.Error(), "data-modifying") {
+				t.Errorf("got (%q, %v), want a data-modifying refusal", safe, err)
+			}
+		})
 	}
 }
 
