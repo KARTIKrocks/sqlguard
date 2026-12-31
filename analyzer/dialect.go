@@ -3,10 +3,10 @@ package analyzer
 import "strings"
 
 // Dialect is the SQL dialect an Analyzer's queries are written in. It is a
-// hint for the literal lexer behind Redact and Fingerprint: where dialects
-// disagree about quoting, an unknown dialect has to hedge, and a known one
-// need not. DialectUnknown is the zero value and keeps the dialect-agnostic
-// behaviour.
+// hint for the literal lexer behind Redact and Fingerprint, and for the
+// FallbackParser: where dialects disagree about quoting or comments, an
+// unknown dialect has to hedge, and a known one need not. DialectUnknown is
+// the zero value and keeps the dialect-agnostic behaviour.
 type Dialect uint8
 
 // The dialects an Analyzer can be told about.
@@ -44,7 +44,7 @@ func ParseDialect(name string) (Dialect, bool) {
 	}
 }
 
-// dialectParser is implemented by a Parser that parses one dialect only, so
+// dialectParser is implemented by a Parser that knows its dialect, so
 // WithParser can take the dialect from it.
 type dialectParser interface {
 	Dialect() Dialect

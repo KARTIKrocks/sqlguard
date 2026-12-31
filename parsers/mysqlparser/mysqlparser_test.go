@@ -169,6 +169,33 @@ func TestParser_FallsBackOnUnparseable(t *testing.T) {
 	}
 }
 
+// The heuristic fields come from the fallback, so it must read MySQL too.
+func TestParser_FallbackReadsMySQL(t *testing.T) {
+	a := analyzer.Default().WithParser(New())
+	if _, ok := ruleSet(a.Analyze("SELECT a FROM t # where limit 1"))["select-without-limit"]; !ok {
+		t.Error("select-without-limit not reported: the comment was read as clauses")
+	}
+	if got := ruleSet(a.Analyze("SELECT a FROM t WHERE b = 1 LIMIT 1 # LIKE '%abc'")); len(got) != 0 {
+		t.Errorf("got %v from a comment, want nothing", got)
+	}
+}
+
+// A real "--" comment, or "--" in a string, leaves the grammar in charge.
+func TestParser_ExactPastDoubleDash(t *testing.T) {
+	for sql, want := range map[string]bool{
+		"SELECT a FROM t -- note":           true,
+		"SELECT a FROM t --\n":              true,
+		"SELECT a FROM t WHERE b = 'x--y'":  true,
+		"SELECT a FROM t # x--y":            true,
+		"SELECT a FROM t WHERE b = 5--1":    false,
+		"SELECT a FROM t WHERE b = c--d(1)": false,
+	} {
+		if st, _ := New().Parse(sql); st.Exact != want {
+			t.Errorf("Parse(%q).Exact = %v, want %v", sql, st.Exact, want)
+		}
+	}
+}
+
 func TestParser_IntegratesWithAnalyzer(t *testing.T) {
 	a := analyzer.Default().WithParser(New())
 
@@ -197,9 +224,11 @@ func TestParser_KeepsFallbackFactsForUnmodelledStatements(t *testing.T) {
 		"CREATE TABLE t (id INT)",
 		"SHOW TABLES",
 		"SET autocommit = 1",
+		// The grammar would read "--1 ..." as a comment.
+		"SELECT a FROM t WHERE b = 5--1 ORDER BY a",
 	} {
 		t.Run(sql, func(t *testing.T) {
-			want, _ := analyzer.NewFallbackParser().Parse(sql)
+			want, _ := analyzer.NewFallbackParser().WithDialect(analyzer.DialectMySQL).Parse(sql)
 			got, err := New().Parse(sql)
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
@@ -328,9 +357,15 @@ func TestParser_NeverAddsFindingTheFallbackDoesNot(t *testing.T) {
 		"SELECT (SELECT max(b) FROM u WHERE u.id = t.id) FROM t",
 		"UPDATE t SET a = (SELECT b FROM u WHERE u.id = t.id)",
 		"DELETE t FROM t JOIN (SELECT id FROM u WHERE x = 1) s ON s.id = t.id",
+		// MySQL's own comments and escapes.
+		"DELETE FROM t # where is the filter?",
+		"SELECT a FROM t # limit 10",
+		`UPDATE t SET a = 'it\'s where'`,
+		"UPDATE t SET a = 5--1 WHERE id = 1",
+		"DELETE t FROM t JOIN u ON t.a = 5--1 WHERE t.id = 1",
 	}
 
-	fallback := analyzer.Default()
+	fallback := analyzer.Default().WithDialect(analyzer.DialectMySQL)
 	exact := analyzer.Default().WithParser(New())
 	coreKnows := fallbackKnowsInsertLikeKeywords()
 	coreScopes := fallbackScopesWhereLimit()

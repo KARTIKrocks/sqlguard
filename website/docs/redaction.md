@@ -120,7 +120,8 @@ over-redacts names there. That is the safe direction.
 _Added in 0.6._ The gaps above exist because the lexer does not know the
 dialect unless told. An analyzer carries one (`analyzer.Dialect`: unknown,
 `postgres` or `mysql`), resolved once when it is built. It decides the double
-quotes above, and which comments and strings the query is read with. The
+quotes above, and which comments and strings the query is read with, by the
+rules in the [default parser](parsers#the-default-fallbackparser) too. The
 backslash example above stays ambiguous, because a server setting decides it.
 
 You rarely set it yourself. In order, the first of these that names a

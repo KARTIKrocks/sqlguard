@@ -31,7 +31,7 @@ type Parser struct {
 // New returns a MySQL-dialect Parser that falls back to the
 // zero-dependency FallbackParser on parse failure.
 func New() *Parser {
-	return &Parser{fallback: analyzer.NewFallbackParser()}
+	return &Parser{fallback: analyzer.NewFallbackParser().WithDialect(analyzer.DialectMySQL)}
 }
 
 var _ analyzer.Parser = (*Parser)(nil)
@@ -49,6 +49,10 @@ func (p *Parser) Parse(sql string) (*analyzer.Statement, error) {
 	st, _ := p.fallback.Parse(sql)
 	if st == nil {
 		st = &analyzer.Statement{Raw: sql}
+	}
+
+	if misreadsDoubleDash(sql) {
+		return st, nil
 	}
 
 	ast, err := sqlparser.Parse(sql)
@@ -108,6 +112,27 @@ func (p *Parser) Parse(sql string) (*analyzer.Statement, error) {
 
 	st.Exact = true
 	return st, nil
+}
+
+// misreadsDoubleDash reports whether the grammar takes a "--" for a comment
+// that MySQL does not: MySQL needs whitespace after it, so in "5--1 WHERE ..."
+// the grammar would drop the rest of the statement.
+func misreadsDoubleDash(sql string) bool {
+	if !strings.Contains(sql, "--") {
+		return false
+	}
+	tkn := sqlparser.NewStringTokenizer(sql)
+	for {
+		typ, val := tkn.Scan()
+		switch typ {
+		case 0, sqlparser.LEX_ERROR:
+			return false
+		case sqlparser.COMMENT:
+			if len(val) > 2 && val[0] == '-' && val[2] > ' ' && val[2] != 0x7f {
+				return true
+			}
+		}
+	}
 }
 
 // resetStructural clears the fields a handled AST node recomputes, so a

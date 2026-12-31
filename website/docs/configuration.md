@@ -72,7 +72,7 @@ rules:
 redact: true
 
 # SQL dialect of the analyzed queries: postgres or mysql. Usually detected;
-# set it when it can't be. See Redaction.
+# set it when it can't be, and for `sqlguard scan`. See Redaction.
 # dialect: postgres  # 0.6+
 
 # Runtime middleware: report each (rule, fingerprint) at most once per

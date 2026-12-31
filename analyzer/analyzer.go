@@ -44,7 +44,8 @@ type Analyzer struct {
 	// rawQuery, when true, leaves Result.Query unredacted. Default is false
 	// (redact): the safe default for a tool whose findings flow into logs.
 	rawQuery bool
-	// dialect is the hint for the literal lexer; DialectUnknown hedges.
+	// dialect is the hint for the literal lexer and the FallbackParser;
+	// DialectUnknown hedges.
 	// dialectSet records an explicit choice, which a parser cannot replace.
 	dialect    Dialect
 	dialectSet bool
@@ -66,7 +67,8 @@ func New(rules ...Rule) *Analyzer {
 // WithParser returns a copy of the Analyzer that uses the given Parser.
 // Passing nil resets it to the FallbackParser. Unless a dialect was set
 // explicitly, the dialect follows the parser: a single-dialect parser
-// (pgparser, mysqlparser) sets it, and any other parser clears it.
+// (pgparser, mysqlparser) sets it, and any other parser clears it. A
+// FallbackParser reads queries in the Analyzer's dialect.
 func (a *Analyzer) WithParser(p Parser) *Analyzer {
 	if p == nil {
 		p = NewFallbackParser()
@@ -214,17 +216,25 @@ func (a *Analyzer) RuleSeverity(name string, def Severity) Severity {
 // default", so a caller can read straight through without a nil check.
 func (a *Analyzer) RuleSettings(name string) Settings { return a.settings[name] }
 
+// parse runs the parser, or the FallbackParser in a's dialect if that is the
+// parser or the parser fails.
+func (a *Analyzer) parse(query string) *Statement {
+	if _, ok := a.parser.(*FallbackParser); !ok {
+		if stmt, err := a.parser.Parse(query); err == nil && stmt != nil {
+			return stmt
+		}
+	}
+	stmt, _ := (&FallbackParser{dialect: a.dialect}).Parse(query)
+	return stmt
+}
+
 // Analyze parses the query once and runs all rules against it. If the
 // configured parser returns an error, it degrades to the FallbackParser so
 // analysis never breaks the caller's query path. Findings for rules named in
 // an in-SQL `sqlguard:ignore` directive are suppressed, and severity
 // overrides from the active Profile are applied.
 func (a *Analyzer) Analyze(query string) []Result {
-	stmt, err := a.parser.Parse(query)
-	if err != nil || stmt == nil {
-		stmt, _ = NewFallbackParser().Parse(query)
-	}
-
+	stmt := a.parse(query)
 	ignoreAll, ignored := parseIgnoreDirective(query)
 
 	// Redacted lazily: most queries have no findings.

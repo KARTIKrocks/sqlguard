@@ -104,6 +104,24 @@ func TestValidateReadsTheDialect(t *testing.T) {
 	}
 }
 
+// Neither a MySQL "#" comment nor a backslash may hide the statement kind.
+func TestValidateReadsMySQLComments(t *testing.T) {
+	p, err := New(new(sql.DB), "mysql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for q, want := range map[string]analyzer.StmtKind{
+		"# note\nSELECT 1": analyzer.StmtSelect,
+		// DML under NO_BACKSLASH_ESCAPES, so it needs the opt-in.
+		`WITH c AS (SELECT '\' AS a) DELETE FROM t WHERE b = 'x'`: analyzer.StmtDelete,
+		"# SELECT\nDELETE FROM t":                                 analyzer.StmtDelete,
+	} {
+		if _, kind, _ := p.validate(q); kind != want {
+			t.Errorf("validate(%q) kind = %v, want %v", q, kind, want)
+		}
+	}
+}
+
 // TestFingerprintFollowsTheDialect pins that a MySQL "..." value never reaches
 // an issue's fingerprint, and a Postgres "..." name is kept.
 func TestFingerprintFollowsTheDialect(t *testing.T) {

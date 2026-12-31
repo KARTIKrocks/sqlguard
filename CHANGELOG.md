@@ -77,6 +77,17 @@ the same version in lockstep.
   gets `orderby-without-limit`. The parsers take the derived-table, CTE and
   set-operand part from the default parser, which replaces the set-operation
   special case.
+- **The rules read MySQL comments and escaped quotes.** The default parser
+  took a `#` comment for SQL and ignored backslashes, so
+  `DELETE FROM t # where is the filter?` reported nothing, while
+  `UPDATE t SET name = 'O\'Brien' WHERE id = 1` and `SET n = 5--1 WHERE id = 1`
+  were falsely reported as `update-without-where`. With a MySQL dialect it now
+  reads both as MySQL's default `sql_mode` does; set `dialect: mysql` for
+  `sqlguard scan`, which cannot detect it. `mysqlparser` and `sqlguard
+  explain` do the same, so `explain` accepts a query that starts with a `#`
+  comment. **A scan with `dialect: mysql` may now report issues it missed.**
+  With the dialect unknown nothing changes, since `#` is an operator in
+  PostgreSQL. `(*FallbackParser).WithDialect` is new.
 - **A backtick-quoted identifier is no longer read as a clause** ([#99]).
   The default parser blanked string literals but not backtick runs, so
   ``DELETE FROM `where` `` counted a `WHERE` and a MySQL column named `limit`

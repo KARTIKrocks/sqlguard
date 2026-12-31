@@ -168,18 +168,30 @@ func (p *PlanAnalyzer) validate(query string) (string, analyzer.StmtKind, error)
 	}
 	q = strings.TrimRight(q, "; \t\r\n")
 
-	st, _ := analyzer.NewFallbackParser().Parse(q)
-	switch st.Kind {
+	kind := p.classify(q)
+	switch kind {
 	case analyzer.StmtSelect:
-		return q, st.Kind, nil
+		return q, kind, nil
 	case analyzer.StmtInsert, analyzer.StmtUpdate, analyzer.StmtDelete:
 		if !p.allowDML {
-			return "", st.Kind, errors.New("explain: refusing to EXPLAIN a data-modifying statement by default; construct the analyzer with explain.WithAllowDML to opt in")
+			return "", kind, errors.New("explain: refusing to EXPLAIN a data-modifying statement by default; construct the analyzer with explain.WithAllowDML to opt in")
 		}
-		return q, st.Kind, nil
+		return q, kind, nil
 	default:
-		return "", st.Kind, errors.New("explain: refusing to explain a non-SELECT/WITH/DML statement (DDL, SET, transaction control, or unrecognized)")
+		return "", kind, errors.New("explain: refusing to explain a non-SELECT/WITH/DML statement (DDL, SET, transaction control, or unrecognized)")
 	}
+}
+
+// classify returns the statement kind. A backslash can hide a DML keyword or
+// not depending on the server's settings, so q is a SELECT only if it is one
+// with and without the dialect's escapes.
+func (p *PlanAnalyzer) classify(q string) analyzer.StmtKind {
+	parser := analyzer.NewFallbackParser()
+	st, _ := parser.WithDialect(p.lexer.Dialect()).Parse(q)
+	if plain, _ := parser.Parse(q); st.Kind == analyzer.StmtSelect && isDML(plain.Kind) {
+		return plain.Kind
+	}
+	return st.Kind
 }
 
 // isDML reports whether kind is a data-modifying statement.
