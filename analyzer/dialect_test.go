@@ -169,6 +169,19 @@ func TestAnalyzeIgnoresLikeInsideQuotes(t *testing.T) {
 			}
 		}
 	}
+	// With no dialect set, a quote read wrongly must not hide a real LIKE.
+	for _, sql := range []string{
+		`SELECT a FROM t WHERE n = 'O\'Brien' AND m LIKE '%foo' LIMIT 1`,
+		`SELECT a FROM t WHERE n = 'O\'B' AND m LIKE '%foo' AND k = 'P\'Q' LIMIT 1`,
+		`SELECT a FROM t WHERE n = 'C:\' AND m LIKE '%foo' LIMIT 1`,
+		`SELECT [it's] FROM t WHERE m LIKE '%foo' LIMIT 1`,
+		"SELECT a FROM t # it's\nWHERE m LIKE '%foo' LIMIT 1",
+		"SELECT a FROM t # it's\nWHERE m LIKE '%foo' # it's\nLIMIT 1",
+	} {
+		if filterByRule(Default().Analyze(sql), "leading-wildcard") != 1 {
+			t.Errorf("leading-wildcard not reported on %q", sql)
+		}
+	}
 	// The term length must come from the predicate, not from the value.
 	st, _ := NewFallbackParser().Parse(`SELECT a FROM t WHERE n = 'LIKE "%longterm"' AND m LIKE '%ab'`)
 	if st.LeadingWildcardTermLen != 2 {
